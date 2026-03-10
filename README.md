@@ -30,19 +30,32 @@ The project currently includes:
 - JSON catalog export for ROM triage
 - ARM9 and overlay extraction for reverse engineering
 - heuristic ARM/Thumb analysis for candidate shiny-related code regions
-- a patch-profile registry stub so I can add per-ROM support cleanly
+- a live per-ROM profile for `Pokemon - Diamond (EU) Rev 5`
+- an experimental ARM9 patch path for `Pokemon - Diamond (EU) Rev 5`
 
-What it does not include yet:
+What is still in progress:
 
-- any live ARM9 patching
-- any shiny reroll hook injection
-- any supported Gen 4 patch profiles
+- emulator-side validation for the experimental Diamond hook
+- broader encounter-path validation beyond the current Diamond entry point
+- support for `Pokemon - Pearl (EU)`, `Pokemon - Platinum (EU)`, and HGSS
 
 ## First Target
 
 My first active research target is `Pokemon - Diamond (EU)`.
 
-More specifically, I am currently tracing the EU Rev 5 Diamond dump that is sitting in `.nds/`, because it is smaller than the later 128 MB games and should give me the cleanest first pass at the Gen 4 shiny-generation flow.
+More specifically, I am currently tracing the EU Rev 5 Diamond dump in `.nds/`, because it is smaller than the later 128 MB games and gives me the cleanest first pass at the Gen 4 shiny-generation flow.
+
+## What I Have Confirmed
+
+For `Pokemon - Diamond (EU) Rev 5`, I have already confirmed:
+
+- an exact shiny XOR compare inside ARM9
+- the surrounding create-mon wrapper and helper chain
+- a reusable shiny-check predicate helper in ARM9
+- a small post-ARM9 ROM gap that is large enough for a compact hook payload
+- a Python patch pipeline that can inject a Diamond-specific hook and update the DS header CRC
+
+The detailed reverse-engineering notes live in `notes/diamond_eu_rev5.md`.
 
 ## Why I Start Here
 
@@ -60,14 +73,16 @@ My first milestone is to make incoming dumps easy to inspect, catalog, extract, 
 - `src/kirapatch_ds/cli.py`: CLI entrypoint
 - `src/kirapatch_ds/nds.py`: DS ROM parsing, FAT parsing, and overlay parsing
 - `src/kirapatch_ds/extract.py`: extraction helpers for ARM binaries and overlay payloads
-- `src/kirapatch_ds/analysis.py`: heuristic ARM/Thumb analysis helpers
+- `src/kirapatch_ds/analysis.py`: heuristic and exact ARM/Thumb analysis helpers
 - `src/kirapatch_ds/catalog.py`: scan and export helpers
-- `src/kirapatch_ds/profiles.py`: future per-ROM patch registry
-- `src/kirapatch_ds/patcher.py`: patch pipeline stub
+- `src/kirapatch_ds/profiles.py`: per-ROM patch registry
+- `src/kirapatch_ds/patcher.py`: experimental patch pipeline
+- `notes/diamond_eu_rev5.md`: current reverse-engineering notes for the first target
 - `tests/test_nds.py`: unit tests
 - `tests/test_catalog.py`: unit tests
 - `tests/test_extract.py`: unit tests
 - `tests/test_analysis.py`: unit tests
+- `tests/test_patcher.py`: unit tests
 
 ## Usage
 
@@ -95,10 +110,16 @@ Extract ARM9, ARM7, and overlays for one ROM:
 python kirapatch_ds.py extract ".nds\\Pokemon - Diamond (EU).nds"
 ```
 
-Run the heuristic analysis pass for the current target:
+Run the analysis pass for the current target:
 
 ```bash
 python kirapatch_ds.py analyze
+```
+
+Build an experimental Diamond test ROM:
+
+```bash
+python kirapatch_ds.py patch ".nds\\Pokemon - Diamond (EU).nds" --odds 16
 ```
 
 Inspect as JSON:
@@ -113,15 +134,21 @@ python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU).nds" --json
 2. Run `python kirapatch_ds.py scan` to verify the files are readable.
 3. Run `python kirapatch_ds.py catalog` to write `manifests/rom_catalog.json`.
 4. Extract the chosen target with `python kirapatch_ds.py extract`.
-5. Run `python kirapatch_ds.py analyze` to rank likely code regions.
+5. Run `python kirapatch_ds.py analyze` to rank and confirm the code regions I care about.
 6. Add a dedicated patch profile for that exact fingerprint.
-7. Reverse the shiny-generation flow for that ROM and patch it safely.
+7. Build and test a ROM-specific hook before I expand support.
+
+## Development Testing
+
+For development, I am treating `1/16` and `1/64` as practical test builds.
+
+I am not treating `1/4096` as a manual validation build, because brute-force resets at that rate are not realistic during active hook development.
 
 ## Next Build Step
 
-Now that the ROM set is in place, my next technical milestone is:
+My next technical milestone is:
 
 - keep `Pokemon - Diamond (EU)` as the first traced target
-- tighten the ARM/Thumb analysis around Pokemon creation and PID/shiny logic
-- design a canonical reroll hook around that exact layout
+- finish stabilizing the experimental Diamond starter and encounter hook
+- validate the working call path in MelonDS before I call Diamond supported
 - only then expand the support surface to `Pokemon - Pearl (EU)`, `Pokemon - Platinum (EU)`, and HGSS

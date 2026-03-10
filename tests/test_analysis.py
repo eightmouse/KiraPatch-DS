@@ -9,7 +9,17 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from kirapatch_ds.analysis import AnalysisReport, CandidateWindow, FileHeuristics, candidate_score
+from kirapatch_ds.analysis import (
+    AnalysisReport,
+    CandidateWindow,
+    ExactFinding,
+    FileHeuristics,
+    InstructionSnapshot,
+    candidate_score,
+    find_exact_shiny_checks,
+    find_pid_mod_25_helpers,
+    find_shiny_check_predicates,
+)
 
 
 class AnalysisTests(unittest.TestCase):
@@ -50,16 +60,104 @@ class AnalysisTests(unittest.TestCase):
             trigger="eors r0, r1",
             instructions=("lsrs r0, r0, #0x10", "eors r0, r1"),
         )
+        finding = ExactFinding(
+            label="shiny_xor_compare",
+            file_name="arm9.bin",
+            mode="THUMB",
+            address=0x66BCA,
+            confidence=1.0,
+            related_addresses=(("function_start", 0x66B64),),
+            instructions=("eors r0, r3", "eors r0, r1"),
+        )
         report = AnalysisReport(
             extract_dir=Path(".work/demo"),
+            matched_profile=None,
             ranked_files=(entry,),
             priority_candidates=("arm9.bin",),
+            exact_findings=(finding,),
             xor_windows=(window,),
         )
         payload = report.to_dict()
         self.assertTrue(payload["extract_dir"].endswith("demo"))
         self.assertEqual(payload["ranked_files"][0]["score"], 42)
         self.assertEqual(payload["xor_windows"][0]["mode"], "THUMB")
+        self.assertEqual(payload["exact_findings"][0]["label"], "shiny_xor_compare")
+        self.assertEqual(payload["exact_findings"][0]["related_addresses"]["function_start"], 0x66B64)
+        self.assertIsNone(payload["matched_profile"])
+
+    def test_find_exact_shiny_checks_detects_compare_pattern(self) -> None:
+        instructions = [
+            InstructionSnapshot(address=0x100, mnemonic="push", op_str="{r0, r1, r2, r3}"),
+            InstructionSnapshot(address=0x102, mnemonic="push", op_str="{r4, lr}"),
+            InstructionSnapshot(address=0x104, mnemonic="bl", op_str="#0x200"),
+            InstructionSnapshot(address=0x200, mnemonic="push", op_str="{r0, r1, r2, r3}"),
+            InstructionSnapshot(address=0x202, mnemonic="push", op_str="{r4, lr}"),
+            InstructionSnapshot(address=0x20A, mnemonic="eors", op_str="r0, r3"),
+            InstructionSnapshot(address=0x20C, mnemonic="eors", op_str="r0, r1"),
+            InstructionSnapshot(address=0x20E, mnemonic="eors", op_str="r0, r2"),
+            InstructionSnapshot(address=0x210, mnemonic="cmp", op_str="r0, #8"),
+            InstructionSnapshot(address=0x212, mnemonic="blo", op_str="#0x1FE"),
+        ]
+
+        findings = find_exact_shiny_checks("arm9.bin", "THUMB", instructions)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].address, 0x20A)
+        self.assertEqual(dict(findings[0].related_addresses)["function_start"], 0x200)
+        self.assertEqual(dict(findings[0].related_addresses)["helper_callsite"], 0x104)
+        self.assertEqual(dict(findings[0].related_addresses)["wrapper_start"], 0x100)
+
+    def test_find_shiny_check_predicates_detects_leaf_helper(self) -> None:
+        instructions = [
+            InstructionSnapshot(address=0x300, mnemonic="push", op_str="{r4, lr}"),
+            InstructionSnapshot(address=0x304, mnemonic="bl", op_str="#0x400"),
+            InstructionSnapshot(address=0x400, mnemonic="ldr", op_str="r3, [pc, #0x24]"),
+            InstructionSnapshot(address=0x402, mnemonic="lsls", op_str="r2, r1, #0x10"),
+            InstructionSnapshot(address=0x404, mnemonic="ands", op_str="r1, r3"),
+            InstructionSnapshot(address=0x406, mnemonic="ands", op_str="r3, r0"),
+            InstructionSnapshot(address=0x408, mnemonic="lsls", op_str="r0, r0, #0x10"),
+            InstructionSnapshot(address=0x40A, mnemonic="lsrs", op_str="r3, r3, #0x10"),
+            InstructionSnapshot(address=0x40C, mnemonic="lsrs", op_str="r0, r0, #0x10"),
+            InstructionSnapshot(address=0x40E, mnemonic="lsrs", op_str="r1, r1, #0x10"),
+            InstructionSnapshot(address=0x410, mnemonic="eors", op_str="r0, r3"),
+            InstructionSnapshot(address=0x412, mnemonic="lsrs", op_str="r2, r2, #0x10"),
+            InstructionSnapshot(address=0x414, mnemonic="eors", op_str="r0, r1"),
+            InstructionSnapshot(address=0x416, mnemonic="eors", op_str="r0, r2"),
+            InstructionSnapshot(address=0x418, mnemonic="cmp", op_str="r0, #8"),
+            InstructionSnapshot(address=0x41A, mnemonic="bhs", op_str="#0x420"),
+            InstructionSnapshot(address=0x41C, mnemonic="movs", op_str="r0, #1"),
+            InstructionSnapshot(address=0x41E, mnemonic="b", op_str="#0x422"),
+            InstructionSnapshot(address=0x420, mnemonic="movs", op_str="r0, #0"),
+            InstructionSnapshot(address=0x422, mnemonic="lsls", op_str="r0, r0, #0x18"),
+            InstructionSnapshot(address=0x424, mnemonic="lsrs", op_str="r0, r0, #0x18"),
+            InstructionSnapshot(address=0x426, mnemonic="bx", op_str="lr"),
+        ]
+
+        findings = find_shiny_check_predicates("arm9.bin", "THUMB", instructions)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].label, "shiny_check_predicate")
+        self.assertEqual(findings[0].address, 0x400)
+        self.assertEqual(dict(findings[0].related_addresses)["compare"], 0x418)
+        self.assertEqual(dict(findings[0].related_addresses)["wrapper_callsite"], 0x304)
+        self.assertEqual(dict(findings[0].related_addresses)["wrapper_start"], 0x300)
+
+    def test_find_pid_mod_25_helpers_detects_helper_shape(self) -> None:
+        instructions = [
+            InstructionSnapshot(address=0x68884, mnemonic="push", op_str="{r3, lr}"),
+            InstructionSnapshot(address=0x68886, mnemonic="movs", op_str="r1, #0x19"),
+            InstructionSnapshot(address=0x68888, mnemonic="blx", op_str="#0xEBE8C"),
+            InstructionSnapshot(address=0x6888C, mnemonic="lsls", op_str="r0, r1, #0x18"),
+            InstructionSnapshot(address=0x6888E, mnemonic="lsrs", op_str="r0, r0, #0x18"),
+            InstructionSnapshot(address=0x68890, mnemonic="pop", op_str="{r3, pc}"),
+        ]
+
+        findings = find_pid_mod_25_helpers("arm9.bin", "THUMB", instructions)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].label, "pid_mod_25_helper")
+        self.assertEqual(findings[0].address, 0x68884)
+        self.assertAlmostEqual(findings[0].confidence, 0.95)
 
 
 if __name__ == "__main__":

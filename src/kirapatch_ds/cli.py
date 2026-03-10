@@ -4,14 +4,14 @@ import argparse
 import json
 from pathlib import Path
 
-from .analysis import ensure_and_analyze_rom
+from .analysis import ExactFinding, ensure_and_analyze_rom
 from .catalog import build_catalog_entries, scan_folder, write_catalog
 from .extract import default_extract_dir, extract_rom
 from .nds import NdsRom, load_nds_rom
 from .patcher import PatchNotSupportedError, PatchRequest, default_output_path, patch_rom
 
 
-DEFAULT_DIAMOND_ROM = Path('.nds/Pokemon - Diamond Version (Europe) (Rev 5).nds')
+DEFAULT_DIAMOND_ROM = Path(".nds/Pokemon - Diamond Version (Europe) (Rev 5).nds")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -152,6 +152,12 @@ def _print_scan_table(entries: list[tuple[NdsRom, object | None]]) -> None:
         )
 
 
+def _format_related_addresses(finding: ExactFinding) -> str:
+    if not finding.related_addresses:
+        return "-"
+    return ", ".join(f"{name}=0x{address:X}" for name, address in finding.related_addresses)
+
+
 def _handle_inspect(args: argparse.Namespace) -> int:
     rom = load_nds_rom(args.rom)
     if args.json_output:
@@ -208,6 +214,24 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         return 0
     print(f"Analyzed:      {args.rom}")
     print(f"Extract dir:   {report.extract_dir}")
+    if report.matched_profile is None:
+        print("Matched:       <none>")
+    else:
+        print(f"Matched:       {report.matched_profile.slug} ({report.matched_profile.label})")
+        if report.matched_profile.addresses:
+            print("Profile map:")
+            for address in report.matched_profile.addresses:
+                print(f"  {address.name}: {address.file_name} {address.mode} 0x{address.address:X}")
+    if report.exact_findings:
+        print("Exact findings:")
+        for finding in report.exact_findings[:12]:
+            print(
+                f"  {finding.label}: {finding.file_name} {finding.mode} 0x{finding.address:X} "
+                f"confidence={finding.confidence:.2f}"
+            )
+            print(f"    related: {_format_related_addresses(finding)}")
+    else:
+        print("Exact findings: <none>")
     print(f"Priority set:  {', '.join(report.priority_candidates) if report.priority_candidates else '<none>'}")
     print("Top candidates:")
     for entry in report.ranked_files[:10]:
@@ -228,14 +252,21 @@ def _handle_patch(args: argparse.Namespace) -> int:
         overwrite_output=args.overwrite_output,
     )
     try:
-        patch_rom(request)
+        result = patch_rom(request)
     except PatchNotSupportedError as exc:
         print(f"Patch refused: {exc}")
         return 2
     except NotImplementedError as exc:
         print(f"Patch pipeline pending: {exc}")
         return 3
-    print(f"Patched ROM written to {output}")
+    print(f"Patched ROM:   {result.output_rom}")
+    print(f"Roll budget:   {result.plan.reroll_attempts} total roll(s)")
+    print(f"Effective:     ~1/{result.plan.effective_one_in:.3f}")
+    if result.plan.reroll_capped:
+        print("Warning:       reroll attempts were capped for stability.")
+    print(f"Modified:      {'yes' if result.modified else 'no'}")
+    for change in result.changes:
+        print(f"  - {change}")
     return 0
 
 

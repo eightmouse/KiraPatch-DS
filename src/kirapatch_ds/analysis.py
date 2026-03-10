@@ -7,9 +7,22 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .extract import default_extract_dir, extract_rom
+from .profiles import PatchProfile, match_patch_profile
 
 CMP_RE = re.compile(r'#(7|8)\b')
 SHIFT16_RE = re.compile(r'#(0x10|16)\b')
+TARGET_RE = re.compile(r'#(0x[0-9a-fA-F]+|\d+)')
+
+
+@dataclass(frozen=True)
+class InstructionSnapshot:
+    address: int
+    mnemonic: str
+    op_str: str
+
+    @property
+    def text(self) -> str:
+        return f"{self.mnemonic} {self.op_str}".strip()
 
 
 @dataclass(frozen=True)
@@ -55,17 +68,43 @@ class CandidateWindow:
 
 
 @dataclass(frozen=True)
+class ExactFinding:
+    label: str
+    file_name: str
+    mode: str
+    address: int
+    confidence: float
+    related_addresses: tuple[tuple[str, int], ...] = ()
+    instructions: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "label": self.label,
+            "file_name": self.file_name,
+            "mode": self.mode,
+            "address": self.address,
+            "confidence": self.confidence,
+            "related_addresses": {key: value for key, value in self.related_addresses},
+            "instructions": list(self.instructions),
+        }
+
+
+@dataclass(frozen=True)
 class AnalysisReport:
     extract_dir: Path
+    matched_profile: PatchProfile | None
     ranked_files: tuple[FileHeuristics, ...]
     priority_candidates: tuple[str, ...]
+    exact_findings: tuple[ExactFinding, ...]
     xor_windows: tuple[CandidateWindow, ...]
 
     def to_dict(self) -> dict[str, object]:
         return {
             "extract_dir": str(self.extract_dir),
+            "matched_profile": None if self.matched_profile is None else self.matched_profile.to_dict(),
             "ranked_files": [entry.to_dict() for entry in self.ranked_files],
             "priority_candidates": list(self.priority_candidates),
+            "exact_findings": [finding.to_dict() for finding in self.exact_findings],
             "xor_windows": [window.to_dict() for window in self.xor_windows],
         }
 
@@ -110,17 +149,214 @@ def _iter_code_files(extract_dir: Path) -> list[Path]:
     return [path for path in files if path.exists()]
 
 
-def _scan_mode(file_path: Path, mode_name: str, mode_value: int) -> tuple[int, int, int, list[CandidateWindow]]:
+def _parse_target(op_str: str) -> int | None:
+    match = TARGET_RE.search(op_str)
+    if match is None:
+        return None
+    return int(match.group(1), 0)
+
+
+def _disassemble(file_path: Path, mode_value: int) -> list[InstructionSnapshot]:
     Cs, CS_ARCH_ARM, _, _ = _load_capstone()
     md = Cs(CS_ARCH_ARM, mode_value)
     md.detail = False
     md.skipdata = True
+    return [InstructionSnapshot(address=insn.address, mnemonic=insn.mnemonic, op_str=insn.op_str) for insn in md.disasm(file_path.read_bytes(), 0)]
+
+
+def _find_enclosing_lr_push_index(
+    instructions: list[InstructionSnapshot],
+    start_index: int,
+    limit: int = 96,
+) -> int | None:
+    lower_bound = max(0, start_index - limit)
+    for index in range(start_index, lower_bound - 1, -1):
+        insn = instructions[index]
+        if insn.mnemonic == "push" and "lr" in insn.op_str:
+            return index
+    return None
+
+
+def _find_enclosing_function_start(
+    instructions: list[InstructionSnapshot],
+    start_index: int,
+    limit: int = 96,
+) -> int | None:
+    prologue_index = _find_enclosing_lr_push_index(instructions, start_index, limit=limit)
+    if prologue_index is None:
+        return None
+
+    lower_bound = max(0, prologue_index - limit)
+    while prologue_index > lower_bound:
+        previous = instructions[prologue_index - 1]
+        current = instructions[prologue_index]
+        if previous.mnemonic != "push":
+            break
+        if current.address - previous.address > 4:
+            break
+        prologue_index -= 1
+    return instructions[prologue_index].address
+
+
+def _find_call_indices_to_target(instructions: list[InstructionSnapshot], target: int) -> list[int]:
+    matches: list[int] = []
+    for index, insn in enumerate(instructions):
+        if insn.mnemonic not in {"bl", "blx"}:
+            continue
+        if _parse_target(insn.op_str) == target:
+            matches.append(index)
+    return matches
+
+
+def find_exact_shiny_checks(
+    file_name: str,
+    mode_name: str,
+    instructions: list[InstructionSnapshot],
+) -> list[ExactFinding]:
+    findings: list[ExactFinding] = []
+    for index in range(len(instructions) - 4):
+        window = instructions[index : index + 5]
+        mnemonics = [item.mnemonic for item in window]
+        if mnemonics != ["eors", "eors", "eors", "cmp", "blo"]:
+            continue
+        if window[3].op_str != "r0, #8":
+            continue
+        function_start = _find_enclosing_function_start(instructions, index)
+        callers = [] if function_start is None else _find_call_indices_to_target(instructions, function_start)
+        related: list[tuple[str, int]] = []
+        if function_start is not None:
+            related.append(("function_start", function_start))
+        if callers:
+            related.append(("helper_callsite", instructions[callers[0]].address))
+            wrapper_start = _find_enclosing_function_start(instructions, callers[0])
+            if wrapper_start is not None:
+                related.append(("wrapper_start", wrapper_start))
+        context = instructions[max(0, index - 8) : index + 8]
+        findings.append(
+            ExactFinding(
+                label="shiny_xor_compare",
+                file_name=file_name,
+                mode=mode_name,
+                address=window[0].address,
+                confidence=1.0,
+                related_addresses=tuple(related),
+                instructions=tuple(item.text for item in context),
+            )
+        )
+    return findings
+
+
+def find_pid_mod_25_helpers(
+    file_name: str,
+    mode_name: str,
+    instructions: list[InstructionSnapshot],
+) -> list[ExactFinding]:
+    findings: list[ExactFinding] = []
+    for index in range(len(instructions) - 5):
+        window = instructions[index : index + 6]
+        if window[0].mnemonic != "push" or window[0].op_str != "{r3, lr}":
+            continue
+        if window[1].text != "movs r1, #0x19":
+            continue
+        if window[2].mnemonic != "blx":
+            continue
+        if window[3].text != "lsls r0, r1, #0x18":
+            continue
+        if window[4].text != "lsrs r0, r0, #0x18":
+            continue
+        if window[5].text != "pop {r3, pc}":
+            continue
+        findings.append(
+            ExactFinding(
+                label="pid_mod_25_helper",
+                file_name=file_name,
+                mode=mode_name,
+                address=window[0].address,
+                confidence=0.95,
+                instructions=tuple(item.text for item in window),
+            )
+        )
+    return findings
+
+
+def find_shiny_check_predicates(
+    file_name: str,
+    mode_name: str,
+    instructions: list[InstructionSnapshot],
+) -> list[ExactFinding]:
+    findings: list[ExactFinding] = []
+    expected_mnemonics = [
+        "ldr",
+        "lsls",
+        "ands",
+        "ands",
+        "lsls",
+        "lsrs",
+        "lsrs",
+        "lsrs",
+        "eors",
+        "lsrs",
+        "eors",
+        "eors",
+        "cmp",
+        "bhs",
+        "movs",
+        "b",
+        "movs",
+        "lsls",
+        "lsrs",
+        "bx",
+    ]
+    for index in range(len(instructions) - len(expected_mnemonics) + 1):
+        window = instructions[index : index + len(expected_mnemonics)]
+        if [item.mnemonic for item in window] != expected_mnemonics:
+            continue
+        if window[12].text != "cmp r0, #8":
+            continue
+        if window[14].text != "movs r0, #1":
+            continue
+        if window[16].text != "movs r0, #0":
+            continue
+        if window[19].text != "bx lr":
+            continue
+        callers = _find_call_indices_to_target(instructions, window[0].address)
+        related: list[tuple[str, int]] = [("function_start", window[0].address), ("compare", window[12].address)]
+        if callers:
+            wrapper_call_index = min(
+                callers,
+                key=lambda caller_index: abs(instructions[caller_index].address - window[0].address),
+            )
+            related.append(("wrapper_callsite", instructions[wrapper_call_index].address))
+            wrapper_start = _find_enclosing_function_start(instructions, wrapper_call_index)
+            if wrapper_start is not None:
+                related.append(("wrapper_start", wrapper_start))
+        context = instructions[max(0, index - 4) : index + len(expected_mnemonics)]
+        findings.append(
+            ExactFinding(
+                label="shiny_check_predicate",
+                file_name=file_name,
+                mode=mode_name,
+                address=window[0].address,
+                confidence=0.98,
+                related_addresses=tuple(related),
+                instructions=tuple(item.text for item in context),
+            )
+        )
+    return findings
+
+
+def _scan_mode(
+    file_path: Path,
+    file_name: str,
+    mode_name: str,
+    mode_value: int,
+) -> tuple[int, int, int, list[CandidateWindow], list[ExactFinding]]:
+    instructions = _disassemble(file_path, mode_value)
 
     cmp_7_8 = 0
     eor_count = 0
     lsr_16_count = 0
     windows: list[CandidateWindow] = []
-    instructions = list(md.disasm(file_path.read_bytes(), 0))
     for index, insn in enumerate(instructions):
         if insn.mnemonic == "cmp" and CMP_RE.search(insn.op_str):
             cmp_7_8 += 1
@@ -128,19 +364,26 @@ def _scan_mode(file_path: Path, mode_name: str, mode_value: int) -> tuple[int, i
             eor_count += 1
             start = max(0, index - 6)
             end = min(len(instructions), index + 8)
-            context = tuple(f"{item.mnemonic} {item.op_str}" for item in instructions[start:end])
+            context = tuple(item.text for item in instructions[start:end])
             windows.append(
                 CandidateWindow(
-                    file_name=file_path.name,
+                    file_name=file_name,
                     mode=mode_name,
                     address=insn.address,
-                    trigger=f"{insn.mnemonic} {insn.op_str}",
+                    trigger=insn.text,
                     instructions=context,
                 )
             )
         if insn.mnemonic.startswith("lsr") and SHIFT16_RE.search(insn.op_str):
             lsr_16_count += 1
-    return cmp_7_8, eor_count, lsr_16_count, windows
+
+    exact = []
+    if mode_name == "THUMB":
+        exact.extend(find_exact_shiny_checks(file_name, mode_name, instructions))
+        exact.extend(find_shiny_check_predicates(file_name, mode_name, instructions))
+        exact.extend(find_pid_mod_25_helpers(file_name, mode_name, instructions))
+
+    return cmp_7_8, eor_count, lsr_16_count, windows, exact
 
 
 def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
@@ -148,11 +391,59 @@ def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
 
     ranked: list[FileHeuristics] = []
     xor_windows: list[CandidateWindow] = []
+    exact_findings: list[ExactFinding] = []
     priority_candidates: list[str] = []
+    matched_profile: PatchProfile | None = None
+
+    rom_json_path = extract_dir / "rom.json"
+    if rom_json_path.exists():
+        payload = json.loads(rom_json_path.read_text(encoding="utf-8"))
+        fingerprint = payload.get("fingerprint", {})
+        header = payload.get("header", {})
+        from .nds import NdsHeader, RomFingerprint
+
+        matched_profile = match_patch_profile(
+            RomFingerprint(
+                file_size=int(fingerprint.get("file_size", 0)),
+                crc32=int(str(fingerprint.get("crc32", "0")), 0),
+                sha1=str(fingerprint.get("sha1", "")),
+            ),
+            NdsHeader(
+                game_title=str(header.get("game_title", "")),
+                game_code=str(header.get("game_code", "")),
+                maker_code=str(header.get("maker_code", "")),
+                unit_code=int(header.get("unit_code", 0)),
+                device_type=int(header.get("device_type", 0)),
+                device_capacity_code=int(header.get("device_capacity_code", 0)),
+                rom_version=int(header.get("rom_version", 0)),
+                autostart_flags=int(header.get("autostart_flags", 0)),
+                arm9_rom_offset=int(header.get("arm9_rom_offset", 0)),
+                arm9_entry_address=int(header.get("arm9_entry_address", 0)),
+                arm9_ram_address=int(header.get("arm9_ram_address", 0)),
+                arm9_size=int(header.get("arm9_size", 0)),
+                arm7_rom_offset=int(header.get("arm7_rom_offset", 0)),
+                arm7_entry_address=int(header.get("arm7_entry_address", 0)),
+                arm7_ram_address=int(header.get("arm7_ram_address", 0)),
+                arm7_size=int(header.get("arm7_size", 0)),
+                fnt_offset=int(header.get("fnt_offset", 0)),
+                fnt_size=int(header.get("fnt_size", 0)),
+                fat_offset=int(header.get("fat_offset", 0)),
+                fat_size=int(header.get("fat_size", 0)),
+                arm9_overlay_offset=int(header.get("arm9_overlay_offset", 0)),
+                arm9_overlay_size=int(header.get("arm9_overlay_size", 0)),
+                arm7_overlay_offset=int(header.get("arm7_overlay_offset", 0)),
+                arm7_overlay_size=int(header.get("arm7_overlay_size", 0)),
+                icon_banner_offset=int(header.get("icon_banner_offset", 0)),
+                rom_size_field=int(header.get("rom_size_field", 0)),
+                header_size=int(header.get("header_size", 0)),
+                logo_crc=int(str(header.get("logo_crc", "0")), 0),
+                header_crc=int(str(header.get("header_crc", "0")), 0),
+            ),
+        )
 
     for file_path in _iter_code_files(extract_dir):
-        arm_cmp, arm_eor, arm_lsr, arm_windows = _scan_mode(file_path, "ARM", arm_mode)
-        thumb_cmp, thumb_eor, thumb_lsr, thumb_windows = _scan_mode(file_path, "THUMB", thumb_mode)
+        arm_cmp, arm_eor, arm_lsr, arm_windows, arm_exact = _scan_mode(file_path, file_path.name, "ARM", arm_mode)
+        thumb_cmp, thumb_eor, thumb_lsr, thumb_windows, thumb_exact = _scan_mode(file_path, file_path.name, "THUMB", thumb_mode)
         score = candidate_score(
             arm_cmp_7_8=arm_cmp,
             arm_eor=arm_eor,
@@ -177,14 +468,19 @@ def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
             priority_candidates.append(file_path.name)
         xor_windows.extend(thumb_windows[:4])
         xor_windows.extend(arm_windows[:2])
+        exact_findings.extend(thumb_exact)
+        exact_findings.extend(arm_exact)
 
     ranked.sort(key=lambda item: (-item.score, item.file_name))
     priority_candidates = sorted(set(priority_candidates))
     xor_windows.sort(key=lambda item: (item.file_name, item.mode, item.address))
+    exact_findings.sort(key=lambda item: (item.file_name, item.mode, item.address, item.label))
     return AnalysisReport(
         extract_dir=extract_dir,
+        matched_profile=matched_profile,
         ranked_files=tuple(ranked),
         priority_candidates=tuple(priority_candidates),
+        exact_findings=tuple(exact_findings),
         xor_windows=tuple(xor_windows[:40]),
     )
 
