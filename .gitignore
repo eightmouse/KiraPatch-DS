@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+*.spec
+
+.nds/*.nds
+.nds/*.srl
+.work/
+.vendor/
+.vendor_access/
+.vendor_pkg/
+manifests/rom_catalog.json
