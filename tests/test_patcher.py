@@ -9,6 +9,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from kirapatch_ds.profiles import SUPPORTED_PATCH_PROFILES
 from kirapatch_ds.patcher import (
     build_canonical_plan,
     build_diamond_reroll_hook,
@@ -38,18 +39,23 @@ class PatcherTests(unittest.TestCase):
 
     def test_build_diamond_reroll_hook_targets_core_and_shiny_wrapper(self) -> None:
         hook = build_diamond_reroll_hook(
-            cave_address=0x107724,
-            create_mon_core_address=0x66B64,
-            shiny_check_wrapper_address=0x68A88,
-            resume_address=0x66AF8,
+            cave_address=0x02107724,
+            create_mon_core_address=0x02066B64,
+            shiny_check_wrapper_address=0x02068A88,
+            resume_address=0x02066AF8,
             extra_rerolls=7,
         )
-        self.assertEqual(int.from_bytes(hook[:2], "little"), 0x4C09)
-        self.assertEqual(decode_thumb_bl(hook[10:14], 0x107724 + 10), 0x66B64)
-        self.assertEqual(decode_thumb_bl(hook[16:20], 0x107724 + 16), 0x68A88)
+        self.assertEqual(int.from_bytes(hook[:2], "little"), 0x480A)
+        self.assertEqual(decode_thumb_bl(hook[12:16], 0x02107724 + 12), 0x02066B64)
+        self.assertEqual(decode_thumb_bl(hook[18:22], 0x02107724 + 18), 0x02068A88)
         self.assertEqual(int.from_bytes(hook[-8:-4], "little"), 7)
-        self.assertEqual(int.from_bytes(hook[-4:], "little"), 0x66AF9)
+        self.assertEqual(int.from_bytes(hook[-4:], "little"), 0x02066AF9)
         self.assertLessEqual(len(hook), 0xDC)
+
+    def test_diamond_profile_declares_internal_hook_cave(self) -> None:
+        profile = next(profile for profile in SUPPORTED_PATCH_PROFILES if profile.slug == "diamond-eu-rev5")
+        self.assertEqual(profile.arm9_hook_cave_offset, 0xF5CBC)
+        self.assertEqual(profile.arm9_hook_cave_size, 0x58)
 
     def test_crc16_nintendo_matches_standard_modbus_vector(self) -> None:
         self.assertEqual(crc16_nintendo(b"123456789"), 0x4B37)
@@ -57,3 +63,6 @@ class PatcherTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

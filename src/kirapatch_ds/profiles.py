@@ -29,6 +29,8 @@ class PatchProfile:
     crc32: int
     game_code: str
     notes: str = ""
+    arm9_hook_cave_offset: int | None = None
+    arm9_hook_cave_size: int | None = None
     addresses: tuple[ProfileAddress, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
@@ -39,6 +41,8 @@ class PatchProfile:
             "crc32": f"0x{self.crc32:08X}",
             "game_code": self.game_code,
             "notes": self.notes,
+            "arm9_hook_cave_offset": self.arm9_hook_cave_offset,
+            "arm9_hook_cave_size": self.arm9_hook_cave_size,
             "addresses": [address.to_dict() for address in self.addresses],
         }
 
@@ -61,6 +65,8 @@ SUPPORTED_PATCH_PROFILES: tuple[PatchProfile, ...] = (
             "PID/OTID shiny XOR compare, a reusable shiny predicate, and surrounding "
             "mon-creation helpers that are now tracked here."
         ),
+        arm9_hook_cave_offset=0xF5CBC,
+        arm9_hook_cave_size=0x58,
         addresses=(
             ProfileAddress("create_mon_wrapper", "arm9.bin", "THUMB", 0x66ACC),
             ProfileAddress("create_mon_core_callsite", "arm9.bin", "THUMB", 0x66AF4),
@@ -86,3 +92,4 @@ def match_patch_profile(fingerprint: RomFingerprint, header: NdsHeader) -> Patch
             continue
         return profile
     return None
+

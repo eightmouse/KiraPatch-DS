@@ -353,6 +353,28 @@ def find_arm9_gap(header: NdsHeader) -> tuple[int, int]:
     return header.arm9_size, gap_end_rom - arm9_end_rom
 
 
+def resolve_arm9_hook_cave(
+    *,
+    rom_bytes: bytes | bytearray,
+    header: NdsHeader,
+    profile: PatchProfile,
+) -> tuple[int, int, bool]:
+    if profile.arm9_hook_cave_offset is not None and profile.arm9_hook_cave_size is not None:
+        cave_offset = profile.arm9_hook_cave_offset
+        cave_size = profile.arm9_hook_cave_size
+        if cave_offset < 0 or cave_size <= 0 or cave_offset + cave_size > header.arm9_size:
+            raise ValueError(f"Profile '{profile.slug}' has an invalid ARM9 hook cave definition.")
+        cave_file_offset = header.arm9_rom_offset + cave_offset
+        cave_bytes = rom_bytes[cave_file_offset : cave_file_offset + cave_size]
+        if any(cave_bytes):
+            raise ValueError(
+                f"Profile '{profile.slug}' expected ARM9+0x{cave_offset:X}..0x{cave_offset + cave_size:X} to be zero-filled."
+            )
+        return cave_offset, cave_size, False
+    cave_offset, cave_size = find_arm9_gap(header)
+    return cave_offset, cave_size, True
+
+
 def build_diamond_reroll_hook(
     *,
     cave_address: int,
@@ -365,25 +387,27 @@ def build_diamond_reroll_hook(
         raise ValueError("extra_rerolls cannot be negative.")
 
     builder = ThumbPatchBuilder()
-    builder.emit_ldr_literal(4, "extra_rerolls_literal")
+    builder.emit_ldr_literal(0, "extra_rerolls_literal")
+    builder.emit_halfword(encode_thumb_str_sp(0, 8))
 
     builder.label("loop")
-    builder.emit_halfword(encode_thumb_ldr_sp(0, 13))
-    builder.emit_halfword(encode_thumb_ldr_sp(1, 12))
+    builder.emit_halfword(encode_thumb_mov_reg(0, 5))
+    builder.emit_halfword(encode_thumb_mov_reg(1, 4))
     builder.emit_halfword(encode_thumb_ldr_sp(2, 18))
-    builder.emit_halfword(encode_thumb_ldr_sp(3, 14))
+    builder.emit_halfword(encode_thumb_mov_reg(3, 6))
     builder.emit_bl(create_mon_core_address)
-    builder.emit_halfword(encode_thumb_ldr_sp(0, 13))
+    builder.emit_halfword(encode_thumb_mov_reg(0, 5))
     builder.emit_bl(shiny_check_wrapper_address)
     builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
     builder.emit_b_cond("ne", "done")
-    builder.emit_halfword(encode_thumb_cmp_imm8(4, 0))
+    builder.emit_halfword(encode_thumb_ldr_sp(0, 8))
+    builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
     builder.emit_b_cond("eq", "done")
-    builder.emit_halfword(encode_thumb_subs_imm8(4, 1))
+    builder.emit_halfword(encode_thumb_subs_imm8(0, 1))
+    builder.emit_halfword(encode_thumb_str_sp(0, 8))
     builder.emit_b("loop")
 
     builder.label("done")
-    builder.emit_halfword(encode_thumb_ldr_sp(4, 12))
     builder.emit_ldr_literal(3, "resume_address_literal")
     builder.emit_halfword(encode_thumb_bx(3))
     builder.align(4)
@@ -425,21 +449,27 @@ def patch_rom(request: PatchRequest) -> PatchResult:
             changes=("Requested odds match the base game; output ROM is an unchanged copy.",),
         )
 
+    arm9_ram_base = context.rom.header.arm9_ram_address
     callsite = context.profile.address_for("create_mon_core_callsite").address
     create_mon_core = context.profile.address_for("create_mon_core").address
     shiny_check_wrapper = context.profile.address_for("shiny_check_wrapper").address
 
-    cave_offset, cave_available = find_arm9_gap(context.rom.header)
+    cave_offset, cave_available, cave_extends_arm9 = resolve_arm9_hook_cave(
+        rom_bytes=rom_bytes,
+        header=context.rom.header,
+        profile=context.profile,
+    )
     hook = build_diamond_reroll_hook(
-        cave_address=cave_offset,
-        create_mon_core_address=create_mon_core,
-        shiny_check_wrapper_address=shiny_check_wrapper,
-        resume_address=callsite + 4,
+        cave_address=arm9_ram_base + cave_offset,
+        create_mon_core_address=arm9_ram_base + create_mon_core,
+        shiny_check_wrapper_address=arm9_ram_base + shiny_check_wrapper,
+        resume_address=arm9_ram_base + callsite + 4,
         extra_rerolls=plan.extra_rerolls,
     )
     if len(hook) > cave_available:
+        location_label = "post-ARM9 gap" if cave_extends_arm9 else "internal ARM9 cave"
         raise NotImplementedError(
-            f"Diamond EU Rev 5 needs a {len(hook)}-byte hook, but the post-ARM9 gap is only 0x{cave_available:X} bytes."
+            f"Diamond EU Rev 5 needs a {len(hook)}-byte hook, but the {location_label} is only 0x{cave_available:X} bytes."
         )
 
     arm9_file_offset = context.rom.header.arm9_rom_offset
@@ -455,8 +485,10 @@ def patch_rom(request: PatchRequest) -> PatchResult:
     rom_bytes[cave_file_offset : cave_file_offset + len(hook)] = hook
 
     old_arm9_size = context.rom.header.arm9_size
-    new_arm9_size = cave_offset + len(hook)
-    write_word(rom_bytes, NDS_ARM9_SIZE_OFFSET, new_arm9_size)
+    new_arm9_size = old_arm9_size
+    if cave_extends_arm9:
+        new_arm9_size = cave_offset + len(hook)
+        write_word(rom_bytes, NDS_ARM9_SIZE_OFFSET, new_arm9_size)
     write_halfword(rom_bytes, NDS_HEADER_CRC_OFFSET, crc16_nintendo(rom_bytes[:NDS_HEADER_CRC_OFFSET]))
 
     changes.append(
@@ -465,7 +497,10 @@ def patch_rom(request: PatchRequest) -> PatchResult:
     changes.append(
         f"ARM9+0x{cave_offset:X}: wrote {len(hook)}-byte canonical reroll hook (extra_rerolls={plan.extra_rerolls})"
     )
-    changes.append(f"Header ARM9 size: 0x{old_arm9_size:X} -> 0x{new_arm9_size:X}")
+    if cave_extends_arm9:
+        changes.append(f"Header ARM9 size: 0x{old_arm9_size:X} -> 0x{new_arm9_size:X}")
+    else:
+        changes.append(f"Header ARM9 size: unchanged at 0x{old_arm9_size:X} (internal cave)")
     changes.append(f"Header CRC16: 0x{crc16_nintendo(rom_bytes[:NDS_HEADER_CRC_OFFSET]):04X}")
 
     context.request.output_rom.parent.mkdir(parents=True, exist_ok=True)
@@ -486,3 +521,6 @@ def _register_mask(registers: list[int]) -> int:
             raise ValueError(f"Thumb low-register mask cannot include r{register}.")
         mask |= 1 << register
     return mask
+
+
+

@@ -1,6 +1,6 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
-![Target](https://img.shields.io/badge/Target-GBA-orange)
+![Target](https://img.shields.io/badge/Target-NDS-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
 # KiraPatch DS
@@ -31,12 +31,14 @@ The project currently includes:
 - ARM9 and overlay extraction for reverse engineering
 - heuristic ARM/Thumb analysis for candidate shiny-related code regions
 - a live per-ROM profile for `Pokemon - Diamond (EU) Rev 5`
-- an experimental ARM9 patch path for `Pokemon - Diamond (EU) Rev 5`
+- an experimental internal-cave ARM9 patch path for the exact fingerprint of `Pokemon - Diamond (EU) Rev 5`
+
+Right now, patch support is limited to that one exact Diamond EU Rev 5 fingerprint. Other Gen 4 dumps can still be inspected, cataloged, extracted, and analyzed, but I do not claim patch support for them yet.
 
 What is still in progress:
 
-- emulator-side validation for the experimental Diamond hook
-- broader encounter-path validation beyond the current Diamond entry point
+- shiny-rate validation on the new internal-cave Diamond builds
+- broader encounter-path validation beyond the currently confirmed starter and wild paths
 - support for `Pokemon - Pearl (EU)`, `Pokemon - Platinum (EU)`, and HGSS
 
 ## First Target
@@ -50,10 +52,13 @@ More specifically, I am currently tracing the EU Rev 5 Diamond dump in `.nds/`, 
 For `Pokemon - Diamond (EU) Rev 5`, I have already confirmed:
 
 - an exact shiny XOR compare inside ARM9
-- the surrounding create-mon wrapper and helper chain
+- the specific create-mon wrapper, callsite, and core path I am currently targeting
 - a reusable shiny-check predicate helper in ARM9
-- a small post-ARM9 ROM gap that is large enough for a compact hook payload
-- a Python patch pipeline that can inject a Diamond-specific hook and update the DS header CRC
+- a validated internal ARM9 code cave at `0xF5CBC` with `0x58` bytes available for the hook
+- a Python patch pipeline that can patch the exact supported Diamond EU Rev 5 dump without growing ARM9 and still update the DS header CRC16
+- MelonDS smoke-test success for starter selection, completing the opening battle, and basic wild encounters on the internal-cave builds
+
+What I have not confirmed yet is the actual observed shiny frequency on the new working internal-cave builds, so I am still treating the odds side as active validation work.
 
 The detailed reverse-engineering notes live in `notes/diamond_eu_rev5.md`.
 
@@ -89,7 +94,7 @@ My first milestone is to make incoming dumps easy to inspect, catalog, extract, 
 Inspect one ROM:
 
 ```bash
-python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU).nds"
+python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU) Rev 5.nds"
 ```
 
 Scan the dumps folder:
@@ -107,7 +112,7 @@ python kirapatch_ds.py catalog
 Extract ARM9, ARM7, and overlays for one ROM:
 
 ```bash
-python kirapatch_ds.py extract ".nds\\Pokemon - Diamond (EU).nds"
+python kirapatch_ds.py extract ".nds\\Pokemon - Diamond (EU) Rev 5.nds"
 ```
 
 Run the analysis pass for the current target:
@@ -116,17 +121,19 @@ Run the analysis pass for the current target:
 python kirapatch_ds.py analyze
 ```
 
-Build an experimental Diamond test ROM:
+Build an experimental test ROM for the currently supported Diamond dump:
 
 ```bash
-python kirapatch_ds.py patch ".nds\\Pokemon - Diamond (EU).nds" --odds 16
+python kirapatch_ds.py patch ".nds\\Pokemon - Diamond (EU) Rev 5.nds" --odds 16
 ```
 
 Inspect as JSON:
 
 ```bash
-python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU).nds" --json
+python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU) Rev 5.nds" --json
 ```
+
+At the moment, `patch` is only expected to succeed on the exact fingerprinted `Pokemon - Diamond (EU) Rev 5` target. If I point it at another dump, the tool should refuse to patch it instead of guessing.
 
 ## Expected Workflow
 
@@ -149,6 +156,6 @@ I am not treating `1/4096` as a manual validation build, because brute-force res
 My next technical milestone is:
 
 - keep `Pokemon - Diamond (EU)` as the first traced target
-- finish stabilizing the experimental Diamond starter and encounter hook
-- validate the working call path in MelonDS before I call Diamond supported
+- confirm actual shiny generation frequency on the working internal-cave Diamond hook
+- map which gift, static, and other encounter paths still need explicit coverage
 - only then expand the support surface to `Pokemon - Pearl (EU)`, `Pokemon - Platinum (EU)`, and HGSS
