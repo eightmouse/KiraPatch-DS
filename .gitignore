@@ -5,8 +5,21 @@ build/
 dist/
 *.spec
 
-.nds/*.nds
-.nds/*.srl
+# ROMs, patched builds, saves and emulator states, anywhere in the tree
+*.nds
+*.srl
+*.dsi
+*.zip
+*.7z
+*.sav
+*.dsv
+*.ds[0-9]
+*.ml[0-9]
+*.mln
+*.bps
+*.ips
+*.xdelta
+
 .work/
 .vendor/
 .vendor_access/

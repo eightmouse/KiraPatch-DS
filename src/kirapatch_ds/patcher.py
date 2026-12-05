@@ -29,6 +29,8 @@ class PatchRequest:
     output_rom: Path
     odds: int
     overwrite_output: bool = False
+    caller_return_allowlist: tuple[int, ...] = ()
+    level_override: int | None = None
 
 
 @dataclass(frozen=True)
@@ -309,6 +311,18 @@ def encode_thumb_cmp_imm8(rd: int, imm8: int) -> int:
     return 0x2800 | (rd << 8) | imm8
 
 
+def encode_thumb_cmp_reg(rdn: int, rm: int) -> int:
+    if not 0 <= rdn <= 7 or not 0 <= rm <= 7:
+        raise ValueError("Thumb cmp reg only supports low registers.")
+    return 0x4280 | ((rm & 0x7) << 3) | (rdn & 0x7)
+
+
+def encode_thumb_movs_imm8(rd: int, imm8: int) -> int:
+    if not 0 <= rd <= 7 or not 0 <= imm8 <= 0xFF:
+        raise ValueError("Thumb movs imm8 only supports low registers and 8-bit immediates.")
+    return 0x2000 | (rd << 8) | imm8
+
+
 def encode_thumb_subs_imm8(rd: int, imm8: int) -> int:
     if not 0 <= rd <= 7 or not 0 <= imm8 <= 0xFF:
         raise ValueError("Thumb subs imm8 only supports low registers and 8-bit immediates.")
@@ -382,37 +396,83 @@ def build_diamond_reroll_hook(
     shiny_check_wrapper_address: int,
     resume_address: int,
     extra_rerolls: int,
+    caller_return_allowlist: tuple[int, ...] = (),
+    level_override: int | None = None,
 ) -> bytes:
     if extra_rerolls < 0:
         raise ValueError("extra_rerolls cannot be negative.")
+    if level_override is not None and not 1 <= level_override <= 100:
+        raise ValueError("level_override must be between 1 and 100.")
+    if level_override is not None and extra_rerolls > 0:
+        raise NotImplementedError("level_override diagnostics currently only support base-odds marker hooks.")
 
     builder = ThumbPatchBuilder()
-    builder.emit_ldr_literal(0, "extra_rerolls_literal")
-    builder.emit_halfword(encode_thumb_str_sp(0, 8))
+    if extra_rerolls > 0:
+        builder.emit_halfword(encode_thumb_ldr_sp(0, 0))
+        builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
+        builder.emit_b_cond("ne", "skip_rerolls")
+        if caller_return_allowlist:
+            builder.emit_halfword(encode_thumb_ldr_sp(0, 15))
+            for index, caller_return in enumerate(caller_return_allowlist):
+                builder.emit_ldr_literal(1, f"caller_return_{index}")
+                builder.emit_halfword(encode_thumb_cmp_reg(0, 1))
+                builder.emit_b_cond("eq", "store_budget")
+            builder.emit_halfword(encode_thumb_movs_imm8(0, 0))
+            builder.emit_b("store_budget_done")
+            builder.label("store_budget")
+            builder.emit_ldr_literal(0, "extra_rerolls_literal")
+            builder.label("store_budget_done")
+        else:
+            builder.emit_ldr_literal(0, "extra_rerolls_literal")
+        builder.emit_b("write_budget")
+        builder.label("skip_rerolls")
+        builder.emit_halfword(encode_thumb_movs_imm8(0, 0))
+        builder.label("write_budget")
+        builder.emit_halfword(encode_thumb_str_sp(0, 8))
+        builder.label("loop")
 
-    builder.label("loop")
+    if level_override is None:
+        builder.emit_halfword(encode_thumb_ldr_sp(2, 18))
+    elif caller_return_allowlist:
+        builder.emit_halfword(encode_thumb_ldr_sp(0, 15))
+        for index, caller_return in enumerate(caller_return_allowlist):
+            builder.emit_ldr_literal(1, f"caller_return_{index}")
+            builder.emit_halfword(encode_thumb_cmp_reg(0, 1))
+            builder.emit_b_cond("eq", "apply_level_override")
+        builder.emit_halfword(encode_thumb_ldr_sp(2, 18))
+        builder.emit_b("level_ready")
+        builder.label("apply_level_override")
+        builder.emit_halfword(encode_thumb_movs_imm8(2, level_override))
+        builder.label("level_ready")
+    else:
+        builder.emit_halfword(encode_thumb_movs_imm8(2, level_override))
     builder.emit_halfword(encode_thumb_mov_reg(0, 5))
     builder.emit_halfword(encode_thumb_mov_reg(1, 4))
-    builder.emit_halfword(encode_thumb_ldr_sp(2, 18))
     builder.emit_halfword(encode_thumb_mov_reg(3, 6))
     builder.emit_bl(create_mon_core_address)
-    builder.emit_halfword(encode_thumb_mov_reg(0, 5))
-    builder.emit_bl(shiny_check_wrapper_address)
-    builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
-    builder.emit_b_cond("ne", "done")
-    builder.emit_halfword(encode_thumb_ldr_sp(0, 8))
-    builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
-    builder.emit_b_cond("eq", "done")
-    builder.emit_halfword(encode_thumb_subs_imm8(0, 1))
-    builder.emit_halfword(encode_thumb_str_sp(0, 8))
-    builder.emit_b("loop")
+
+    if extra_rerolls > 0:
+        builder.emit_halfword(encode_thumb_mov_reg(0, 5))
+        builder.emit_bl(shiny_check_wrapper_address)
+        builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
+        builder.emit_b_cond("ne", "done")
+        builder.emit_halfword(encode_thumb_ldr_sp(0, 8))
+        builder.emit_halfword(encode_thumb_cmp_imm8(0, 0))
+        builder.emit_b_cond("eq", "done")
+        builder.emit_halfword(encode_thumb_subs_imm8(0, 1))
+        builder.emit_halfword(encode_thumb_str_sp(0, 8))
+        builder.emit_b("loop")
 
     builder.label("done")
     builder.emit_ldr_literal(3, "resume_address_literal")
     builder.emit_halfword(encode_thumb_bx(3))
     builder.align(4)
-    builder.label("extra_rerolls_literal")
-    builder.emit_word(extra_rerolls)
+    if extra_rerolls > 0:
+        builder.label("extra_rerolls_literal")
+        builder.emit_word(extra_rerolls)
+    for index, caller_return in enumerate(caller_return_allowlist):
+        builder.label(f"caller_return_{index}")
+        builder.emit_word(caller_return)
     builder.label("resume_address_literal")
     builder.emit_word(resume_address | 1)
     return builder.build(cave_address)
@@ -438,7 +498,7 @@ def patch_rom(request: PatchRequest) -> PatchResult:
     rom_bytes = bytearray(context.request.input_rom.read_bytes())
     changes: list[str] = []
 
-    if plan.extra_rerolls == 0:
+    if plan.extra_rerolls == 0 and context.request.level_override is None:
         context.request.output_rom.parent.mkdir(parents=True, exist_ok=True)
         context.request.output_rom.write_bytes(rom_bytes)
         return PatchResult(
@@ -465,6 +525,8 @@ def patch_rom(request: PatchRequest) -> PatchResult:
         shiny_check_wrapper_address=arm9_ram_base + shiny_check_wrapper,
         resume_address=arm9_ram_base + callsite + 4,
         extra_rerolls=plan.extra_rerolls,
+        caller_return_allowlist=context.request.caller_return_allowlist,
+        level_override=context.request.level_override,
     )
     if len(hook) > cave_available:
         location_label = "post-ARM9 gap" if cave_extends_arm9 else "internal ARM9 cave"
@@ -494,9 +556,20 @@ def patch_rom(request: PatchRequest) -> PatchResult:
     changes.append(
         f"ARM9+0x{callsite:X}: replaced BL 0x{create_mon_core:X} with BL 0x{cave_offset:X}"
     )
-    changes.append(
-        f"ARM9+0x{cave_offset:X}: wrote {len(hook)}-byte canonical reroll hook (extra_rerolls={plan.extra_rerolls})"
-    )
+    if context.request.level_override is None:
+        changes.append(
+            f"ARM9+0x{cave_offset:X}: wrote {len(hook)}-byte canonical reroll hook (extra_rerolls={plan.extra_rerolls})"
+        )
+    else:
+        changes.append(
+            f"ARM9+0x{cave_offset:X}: wrote {len(hook)}-byte caller marker hook (level_override={context.request.level_override})"
+        )
+    if context.request.caller_return_allowlist:
+        allow_text = ", ".join(f"0x{value:08X}" for value in context.request.caller_return_allowlist)
+        if context.request.level_override is None:
+            changes.append(f"Caller-return filter: rerolls only for {allow_text}")
+        else:
+            changes.append(f"Caller-return filter: level override only for {allow_text}")
     if cave_extends_arm9:
         changes.append(f"Header ARM9 size: 0x{old_arm9_size:X} -> 0x{new_arm9_size:X}")
     else:

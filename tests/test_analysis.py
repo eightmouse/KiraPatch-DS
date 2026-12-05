@@ -15,10 +15,12 @@ from kirapatch_ds.analysis import (
     ExactFinding,
     FileHeuristics,
     InstructionSnapshot,
+    TrackedCallsite,
     candidate_score,
     find_exact_shiny_checks,
     find_pid_mod_25_helpers,
     find_shiny_check_predicates,
+    find_tracked_callsites,
 )
 
 
@@ -69,12 +71,27 @@ class AnalysisTests(unittest.TestCase):
             related_addresses=(("function_start", 0x66B64),),
             instructions=("eors r0, r3", "eors r0, r1"),
         )
+        callsite = TrackedCallsite(
+            label="create_mon_wrapper",
+            file_name="overlay_0005_file_0005.bin",
+            mode="THUMB",
+            address=0x021ECF3E,
+            offset=0xCF3E,
+            target_address=0x02066ACC,
+            mnemonic="bl",
+            function_start=0x021ECF14,
+            function_xref_count=2,
+            return_address=0x021ECF43,
+            register_setup=(("r2", "movs r2, #1"), ("r3", "movs r3, #0x20")),
+            stack_setup=(("sp+0x0", "str r0, [sp]"),),
+        )
         report = AnalysisReport(
             extract_dir=Path(".work/demo"),
             matched_profile=None,
             ranked_files=(entry,),
             priority_candidates=("arm9.bin",),
             exact_findings=(finding,),
+            tracked_callsites=(callsite,),
             xor_windows=(window,),
         )
         payload = report.to_dict()
@@ -83,6 +100,12 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(payload["xor_windows"][0]["mode"], "THUMB")
         self.assertEqual(payload["exact_findings"][0]["label"], "shiny_xor_compare")
         self.assertEqual(payload["exact_findings"][0]["related_addresses"]["function_start"], 0x66B64)
+        self.assertEqual(payload["tracked_callsites"][0]["target_address"], 0x02066ACC)
+        self.assertEqual(payload["tracked_callsites"][0]["function_start"], 0x021ECF14)
+        self.assertEqual(payload["tracked_callsites"][0]["function_xref_count"], 2)
+        self.assertEqual(payload["tracked_callsites"][0]["return_address"], 0x021ECF43)
+        self.assertEqual(payload["tracked_callsites"][0]["register_setup"]["r2"], "movs r2, #1")
+        self.assertEqual(payload["tracked_callsites"][0]["stack_setup"]["sp+0x0"], "str r0, [sp]")
         self.assertIsNone(payload["matched_profile"])
 
     def test_find_exact_shiny_checks_detects_compare_pattern(self) -> None:
@@ -141,6 +164,48 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(dict(findings[0].related_addresses)["compare"], 0x418)
         self.assertEqual(dict(findings[0].related_addresses)["wrapper_callsite"], 0x304)
         self.assertEqual(dict(findings[0].related_addresses)["wrapper_start"], 0x300)
+
+    def test_find_tracked_callsites_detects_runtime_calls(self) -> None:
+        instructions = [
+            InstructionSnapshot(address=0x021ECF14, mnemonic="push", op_str="{r4, lr}"),
+            InstructionSnapshot(address=0x021ECF16, mnemonic="movs", op_str="r0, #0"),
+            InstructionSnapshot(address=0x021ECF18, mnemonic="str", op_str="r0, [sp]"),
+            InstructionSnapshot(address=0x021ECF1A, mnemonic="movs", op_str="r0, #1"),
+            InstructionSnapshot(address=0x021ECF1C, mnemonic="str", op_str="r0, [sp, #4]"),
+            InstructionSnapshot(address=0x021ECF1E, mnemonic="movs", op_str="r2, #1"),
+            InstructionSnapshot(address=0x021ECF20, mnemonic="movs", op_str="r3, #0x20"),
+            InstructionSnapshot(address=0x021ECF22, mnemonic="ldr", op_str="r1, [r4]"),
+            InstructionSnapshot(address=0x021ECF3E, mnemonic="bl", op_str="#0x2066acc"),
+            InstructionSnapshot(address=0x021ED000, mnemonic="push", op_str="{r4, lr}"),
+            InstructionSnapshot(address=0x021ED004, mnemonic="movs", op_str="r0, #0"),
+            InstructionSnapshot(address=0x021ED03A, mnemonic="bl", op_str="#0x2068aac"),
+            InstructionSnapshot(address=0x021ED200, mnemonic="bl", op_str="#0x2061234"),
+        ]
+
+        findings = find_tracked_callsites(
+            "overlay_0005_file_0005.bin",
+            "THUMB",
+            instructions,
+            {
+                "create_mon_wrapper": 0x02066ACC,
+                "shiny_check_predicate": 0x02068AAC,
+            },
+            file_base_address=0x021E0000,
+            function_xref_counts={0x021ECF14: 2, 0x021ED000: 1},
+        )
+
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(findings[0].label, "create_mon_wrapper")
+        self.assertEqual(findings[0].offset, 0xCF3E)
+        self.assertEqual(findings[0].function_start, 0x021ECF14)
+        self.assertEqual(findings[0].function_xref_count, 2)
+        self.assertEqual(findings[0].return_address, 0x021ECF43)
+        self.assertEqual(dict(findings[0].register_setup)["r2"], "movs r2, #1")
+        self.assertEqual(dict(findings[0].register_setup)["r3"], "movs r3, #0x20")
+        self.assertEqual(dict(findings[0].stack_setup)["sp+0x0"], "str r0, [sp]")
+        self.assertEqual(findings[1].label, "shiny_check_predicate")
+        self.assertEqual(findings[1].target_address, 0x02068AAC)
+        self.assertEqual(findings[1].function_start, 0x021ED000)
 
     def test_find_pid_mod_25_helpers_detects_helper_shape(self) -> None:
         instructions = [

@@ -1,5 +1,5 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Python](https://img.shields.io/badge/python-3.8+-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
 ![Target](https://img.shields.io/badge/Target-NDS-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
@@ -8,6 +8,15 @@
 KiraPatch DS is my Gen 4 follow-up to KiraPatch.
 
 I am building this workspace to support Nintendo DS Pokemon ROM inspection first, then legality-preserving shiny-odds patching once I lock onto one clean ROM at a time.
+
+> [!NOTE]
+> **0.2.0** is the current version: a research build. It inspects and analyzes Gen 4 dumps and can build experimental Diamond test ROMs, but it does not make legal shinies yet. See [What's New](#whats-new).
+
+## What's New
+
+**0.2.0:** sharper tools for finding which game code creates which Pokemon (starter, wild, trainer, scripted), test builds that only touch one of those paths at a time, a list of the game revisions I have and the ones still missing, and safer git rules so ROMs and saves can't be committed by accident. [Notes](docs/RELEASE_NOTES_0.2.0.md)
+
+**0.1.0:** first version: reads DS ROMs, identifies them by checksum, extracts their code, and builds an experimental Diamond (EU) Rev 5 test ROM.
 
 ## Naming Style
 
@@ -83,6 +92,7 @@ My first milestone is to make incoming dumps easy to inspect, catalog, extract, 
 - `src/kirapatch_ds/profiles.py`: per-ROM patch registry
 - `src/kirapatch_ds/patcher.py`: experimental patch pipeline
 - `notes/diamond_eu_rev5.md`: current reverse-engineering notes for the first target
+- `docs/ROM_REVISIONS.md`: dumps on hand by No-Intro name and checksum, plus known missing revisions
 - `tests/test_nds.py`: unit tests
 - `tests/test_catalog.py`: unit tests
 - `tests/test_extract.py`: unit tests
@@ -94,7 +104,7 @@ My first milestone is to make incoming dumps easy to inspect, catalog, extract, 
 Inspect one ROM:
 
 ```bash
-python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU) Rev 5.nds"
+python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond Version (Europe) (Rev 5).nds"
 ```
 
 Scan the dumps folder:
@@ -112,7 +122,7 @@ python kirapatch_ds.py catalog
 Extract ARM9, ARM7, and overlays for one ROM:
 
 ```bash
-python kirapatch_ds.py extract ".nds\\Pokemon - Diamond (EU) Rev 5.nds"
+python kirapatch_ds.py extract ".nds\\Pokemon - Diamond Version (Europe) (Rev 5).nds"
 ```
 
 Run the analysis pass for the current target:
@@ -124,13 +134,13 @@ python kirapatch_ds.py analyze
 Build an experimental test ROM for the currently supported Diamond dump:
 
 ```bash
-python kirapatch_ds.py patch ".nds\\Pokemon - Diamond (EU) Rev 5.nds" --odds 16
+python kirapatch_ds.py patch ".nds\\Pokemon - Diamond Version (Europe) (Rev 5).nds" --odds 16
 ```
 
 Inspect as JSON:
 
 ```bash
-python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond (EU) Rev 5.nds" --json
+python kirapatch_ds.py inspect ".nds\\Pokemon - Diamond Version (Europe) (Rev 5).nds" --json
 ```
 
 At the moment, `patch` is only expected to succeed on the exact fingerprinted `Pokemon - Diamond (EU) Rev 5` target. If I point it at another dump, the tool should refuse to patch it instead of guessing.

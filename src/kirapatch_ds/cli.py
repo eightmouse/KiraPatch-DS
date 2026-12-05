@@ -89,6 +89,24 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow overwriting an existing output ROM.",
     )
+    patch_parser.add_argument(
+        "--caller-return-allow",
+        dest="caller_return_allowlist",
+        action="append",
+        type=lambda value: int(value, 0),
+        help=(
+            "Experimental: only apply rerolls when the CreateMon wrapper returns to this THUMB "
+            "caller LR value. Repeatable for targeted diagnostics."
+        ),
+    )
+    patch_parser.add_argument(
+        "--level-override",
+        type=int,
+        help=(
+            "Experimental diagnostic: override the CreateMon level with this value instead of rerolling. "
+            "Use with --caller-return-allow to mark a specific caller path."
+        ),
+    )
 
     return parser
 
@@ -207,6 +225,18 @@ def _handle_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _summarize_tracked_callsites(report) -> list[str]:
+    summary: list[str] = []
+    by_label: dict[str, list[object]] = {}
+    for callsite in report.tracked_callsites:
+        by_label.setdefault(callsite.label, []).append(callsite)
+    for label in sorted(by_label):
+        hits = by_label[label]
+        files = sorted({hit.file_name for hit in hits})
+        summary.append(f"  {label}: {len(hits)} hit(s) across {len(files)} file(s) -> {', '.join(files)}")
+    return summary
+
+
 def _handle_analyze(args: argparse.Namespace) -> int:
     report = ensure_and_analyze_rom(args.rom, extract_dir=args.extract_dir)
     if args.json_output:
@@ -232,6 +262,12 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             print(f"    related: {_format_related_addresses(finding)}")
     else:
         print("Exact findings: <none>")
+    if report.tracked_callsites:
+        print("Tracked callsites:")
+        for line in _summarize_tracked_callsites(report):
+            print(line)
+    else:
+        print("Tracked callsites: <none>")
     print(f"Priority set:  {', '.join(report.priority_candidates) if report.priority_candidates else '<none>'}")
     print("Top candidates:")
     for entry in report.ranked_files[:10]:
@@ -242,7 +278,6 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         )
     return 0
 
-
 def _handle_patch(args: argparse.Namespace) -> int:
     output = args.output or default_output_path(args.rom, args.odds)
     request = PatchRequest(
@@ -250,6 +285,8 @@ def _handle_patch(args: argparse.Namespace) -> int:
         output_rom=output,
         odds=args.odds,
         overwrite_output=args.overwrite_output,
+        caller_return_allowlist=tuple(args.caller_return_allowlist or ()),
+        level_override=args.level_override,
     )
     try:
         result = patch_rom(request)

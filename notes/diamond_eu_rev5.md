@@ -59,7 +59,85 @@ For active hook development, I am treating these as practical manual test rates:
 
 I am not treating `1/4096` as a reasonable manual validation target while the hook is still being stabilized.
 
+## Current Callsite Coverage Signals
+
+The current tracked-callsite analysis reports:
+
+- `create_mon_core`: 1 THUMB callsite in `arm9.bin`, which is the known wrapper-internal call at `0x66AF4`
+- `create_mon_wrapper`: 24 THUMB callsites across `arm9.bin`, `overlay_0005`, `overlay_0006`, and `overlay_0070`
+- `shiny_check_predicate`: 8 THUMB callsites across `arm9.bin`, `overlay_0005`, and `overlay_0006`
+- `shiny_check_wrapper`: 1 THUMB callsite in `arm9.bin`
+
+My current interpretation is that the working internal-cave hook is likely reaching more than just the opening starter path, because multiple ARM9 and overlay entry points funnel into the same wrapper. That is encouraging, but it is still not proof that every gift, static, and other generation context is covered.
+
+## Callsite Fingerprints
+
+The tracked-callsite report now records a few more concrete fields for each wrapper/helper hit:
+
+- enclosing function start
+- direct xref count into that function start
+- wrapper return address (`callsite + 4 | 1` for THUMB callers)
+- the last visible `r1`/`r2`/`r3` setup instructions before the call
+- the last visible stack argument stores to `sp+0x0`, `sp+0x4`, `sp+0x8`, and `sp+0xC`
+
+That extra metadata is already useful for pruning bad wild-encounter candidates.
+
+High-confidence non-wild fingerprints:
+
+- `0x0203ED2C` sets `r2 = #0x32`, which makes it a fixed-level-50 builder rather than an ordinary field-wild path.
+- `0x02047814` contains two direct wrapper calls in one function and both use fixed low levels (`#5` and `#2`). That looks like a paired scripted battle builder, not a random field encounter.
+- `0x02077894` and `0x02077CD4` both use fixed level `#5`, while `0x02077E90` uses fixed level `#1`. Those are scene- or mode-specific builders, not generic grass/cave/surf generation.
+- `0x02082D60` copies explicit move/template data into the created mon after the wrapper call, which is strongly trainer/template-like rather than ordinary wild generation.
+- the `overlay_0005` wrappers all use fixed level `#1` and then copy multiple post-create fields (`0x9A`, `0x9B`, move slots, and related data), which is again much more template-heavy than a normal wild path.
+- `overlay_0006` function `0x022489D4` copies a very large block of structured data into the mon after creation (`0x46` through `0x4D`, then `0x13` through `0x17`, then `0x90`). That is high-confidence template/export behavior, not a plain wild encounter builder.
+
+Remaining direct-call candidates with dynamic-looking level/species setup:
+
+- `0x0204A048`
+- `0x02060512`
+- `0x0223C854`
+- `0x021D80C8`
+
+I still do not want to overclaim any of those as the exact wild path yet. They are simply the direct wrapper callers that do not collapse immediately into the fixed-level/template buckets above.
+
+## Fixed-PID Reroll Constraint
+
+A key runtime finding is that not every `create_mon_wrapper` caller is actually rerollable at the wrapper level. `create_mon_core` treats the first stack argument (`[sp,#0x0]` from the wrapper caller) as a mode flag: if it is non-zero, the core uses the caller-supplied personality value instead of generating a fresh random PID internally.
+
+That means a wrapper-level reroll loop can spin forever on the exact same non-shiny result for those paths. I have now confirmed that several starter-scene candidates fall into that bucket:
+
+- `0x02066D90 -> 0x02066DCF` passes `sp+0x0 = 1` and `sp+0x4 = generated_pid`
+- `0x02066DD4 -> 0x02066E71` passes `sp+0x0 = 1` and `sp+0x4 = generated_pid`
+- `0x021D80C8 -> 0x021D8119` passes `sp+0x0 = 1` and `sp+0x4 = [r5,#0x28]`
+- `0x02077894 -> 0x020778D9` and `0x02077CD4 -> 0x02077DB5` also pass non-zero mode values and look like deterministic scene/display builders
+
+Because of that, the hook now skips rerolls automatically whenever the wrapper call is in fixed-PID mode. That reduces fake hitches and keeps the diagnostics focused on genuinely random-PID creation paths.
+
+## Likely Context Buckets
+
+These are my current best context labels for the main callsite clusters.
+
+High confidence:
+
+- `overlay_0005` and `overlay_0006` contain scripted builders that explicitly reroll a candidate personality through `shiny_check_predicate` before they call `create_mon_wrapper`. That makes them look much more like trainer-side or other scripted non-wild generation paths than ordinary random encounters.
+- the ARM9 cluster around `0x0206AE0C` is a multi-mon template builder. It calls `create_mon_wrapper` several times in one flow and then copies move/template data into the resulting mons, which is strongly consistent with trainer-party-like setup rather than a single wild encounter.
+- `overlay_0070` is a tiny scene-specific overlay with a single `create_mon_wrapper` call and a local table-driven loop around it. That is clearly a scripted scene path, not a generic field-wide encounter path.
+
+Medium confidence:
+
+- `overlay_0070` is likely part of the opening starter and first-battle sequence, or another similarly early one-off scripted battle path. The confidence here comes from its tiny size, its single mon-creation caller, and the fact that the user-confirmed starter battle now works on the internal-cave builds.
+- at least some of the remaining single-call ARM9 functions look like one-off scripted mon builders rather than the ordinary wild path, but I have not pinned them to exact scenes yet.
+
+Still unpinned:
+
+- the exact wild-encounter caller has not been isolated to one precise function yet
+- gift, static, fossil, egg, and in-game trade contexts have not been individually traced yet
+- because wild encounters already work on the live internal-cave patch, either one of the remaining dynamic-looking direct callers is the real field-wild path, or there is still an unproven upstream path that needs runtime filtering to separate it cleanly
+- I should not claim full player-facing encounter coverage until those paths are tested or mapped more directly
+
 ## Current Runtime Status
+
+I also now have an experimental caller-return filter in the patcher. It uses the wrapper's saved outer LR at `[sp,#0x3C]`, so I can generate ROMs that only reroll for one exact upstream caller at a time. That gives me a practical runtime path to prove whether a specific callsite bucket is driving starters, wilds, or other contexts without disturbing the rest of the game.
 
 What is confirmed:
 

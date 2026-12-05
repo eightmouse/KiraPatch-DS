@@ -12,6 +12,8 @@ from .profiles import PatchProfile, match_patch_profile
 CMP_RE = re.compile(r'#(7|8)\b')
 SHIFT16_RE = re.compile(r'#(0x10|16)\b')
 TARGET_RE = re.compile(r'#(0x[0-9a-fA-F]+|\d+)')
+REGISTER_DEST_RE = re.compile(r'^(r[0-7]|lr|pc)\b')
+STACK_SLOT_RE = re.compile(r'^\[sp(?:, #(?P<offset>0x[0-9a-fA-F]+|\d+))?\]$')
 
 
 @dataclass(frozen=True)
@@ -90,12 +92,45 @@ class ExactFinding:
 
 
 @dataclass(frozen=True)
+class TrackedCallsite:
+    label: str
+    file_name: str
+    mode: str
+    address: int
+    offset: int
+    target_address: int
+    mnemonic: str
+    function_start: int | None = None
+    function_xref_count: int = 0
+    return_address: int | None = None
+    register_setup: tuple[tuple[str, str], ...] = ()
+    stack_setup: tuple[tuple[str, str], ...] = ()
+
+    def to_dict(self) -> dict[str, int | str | None | dict[str, str]]:
+        return {
+            "label": self.label,
+            "file_name": self.file_name,
+            "mode": self.mode,
+            "address": self.address,
+            "offset": self.offset,
+            "target_address": self.target_address,
+            "mnemonic": self.mnemonic,
+            "function_start": self.function_start,
+            "function_xref_count": self.function_xref_count,
+            "return_address": self.return_address,
+            "register_setup": {key: value for key, value in self.register_setup},
+            "stack_setup": {key: value for key, value in self.stack_setup},
+        }
+
+
+@dataclass(frozen=True)
 class AnalysisReport:
     extract_dir: Path
     matched_profile: PatchProfile | None
     ranked_files: tuple[FileHeuristics, ...]
     priority_candidates: tuple[str, ...]
     exact_findings: tuple[ExactFinding, ...]
+    tracked_callsites: tuple[TrackedCallsite, ...]
     xor_windows: tuple[CandidateWindow, ...]
 
     def to_dict(self) -> dict[str, object]:
@@ -105,6 +140,7 @@ class AnalysisReport:
             "ranked_files": [entry.to_dict() for entry in self.ranked_files],
             "priority_candidates": list(self.priority_candidates),
             "exact_findings": [finding.to_dict() for finding in self.exact_findings],
+            "tracked_callsites": [callsite.to_dict() for callsite in self.tracked_callsites],
             "xor_windows": [window.to_dict() for window in self.xor_windows],
         }
 
@@ -156,12 +192,15 @@ def _parse_target(op_str: str) -> int | None:
     return int(match.group(1), 0)
 
 
-def _disassemble(file_path: Path, mode_value: int) -> list[InstructionSnapshot]:
+def _disassemble(file_path: Path, mode_value: int, base_address: int = 0) -> list[InstructionSnapshot]:
     Cs, CS_ARCH_ARM, _, _ = _load_capstone()
     md = Cs(CS_ARCH_ARM, mode_value)
     md.detail = False
     md.skipdata = True
-    return [InstructionSnapshot(address=insn.address, mnemonic=insn.mnemonic, op_str=insn.op_str) for insn in md.disasm(file_path.read_bytes(), 0)]
+    return [
+        InstructionSnapshot(address=insn.address, mnemonic=insn.mnemonic, op_str=insn.op_str)
+        for insn in md.disasm(file_path.read_bytes(), base_address)
+    ]
 
 
 def _find_enclosing_lr_push_index(
@@ -206,6 +245,128 @@ def _find_call_indices_to_target(instructions: list[InstructionSnapshot], target
         if _parse_target(insn.op_str) == target:
             matches.append(index)
     return matches
+
+
+def _parse_dest_register(insn: InstructionSnapshot) -> str | None:
+    if not insn.op_str:
+        return None
+    dest = insn.op_str.split(",", 1)[0].strip()
+    if not REGISTER_DEST_RE.match(dest):
+        return None
+    return dest
+
+
+def _extract_register_setup(
+    instructions: list[InstructionSnapshot],
+    call_index: int,
+    *,
+    function_start: int | None,
+    registers: tuple[str, ...] = ("r1", "r2", "r3"),
+    limit: int = 20,
+) -> tuple[tuple[str, str], ...]:
+    setup: dict[str, str] = {}
+    lower_address = function_start or 0
+    lower_bound = max(0, call_index - limit)
+    for index in range(call_index - 1, lower_bound - 1, -1):
+        insn = instructions[index]
+        if insn.address < lower_address:
+            break
+        dest = _parse_dest_register(insn)
+        if dest is None or dest not in registers or dest in setup:
+            continue
+        if insn.mnemonic in {"bl", "blx", "b", "bx", "push", "pop", "str", "strb", "strh"}:
+            continue
+        setup[dest] = insn.text
+        if len(setup) == len(registers):
+            break
+    return tuple(sorted(setup.items()))
+
+
+def _extract_stack_setup(
+    instructions: list[InstructionSnapshot],
+    call_index: int,
+    *,
+    function_start: int | None,
+    slots: tuple[int, ...] = (0, 4, 8, 12),
+    limit: int = 24,
+) -> tuple[tuple[str, str], ...]:
+    slot_names = {slot: f"sp+0x{slot:X}" for slot in slots}
+    setup: dict[int, str] = {}
+    lower_address = function_start or 0
+    lower_bound = max(0, call_index - limit)
+    for index in range(call_index - 1, lower_bound - 1, -1):
+        insn = instructions[index]
+        if insn.address < lower_address:
+            break
+        if not insn.mnemonic.startswith("str"):
+            continue
+        parts = [part.strip() for part in insn.op_str.split(",", 1)]
+        if len(parts) != 2:
+            continue
+        match = STACK_SLOT_RE.match(parts[1])
+        if match is None:
+            continue
+        offset_value = match.group("offset")
+        offset = 0 if offset_value is None else int(offset_value, 0)
+        if offset not in slot_names or offset in setup:
+            continue
+        setup[offset] = insn.text
+        if len(setup) == len(slots):
+            break
+    return tuple((slot_names[offset], setup[offset]) for offset in sorted(setup))
+
+
+def _thumb_return_address(call_address: int, mnemonic: str) -> int | None:
+    if mnemonic not in {"bl", "blx"}:
+        return None
+    return (call_address + 4) | 1
+
+
+def find_tracked_callsites(
+    file_name: str,
+    mode_name: str,
+    instructions: list[InstructionSnapshot],
+    tracked_targets: dict[str, int],
+    *,
+    file_base_address: int,
+    function_xref_counts: dict[int, int] | None = None,
+) -> list[TrackedCallsite]:
+    findings: list[TrackedCallsite] = []
+    label_by_target = {address: label for label, address in tracked_targets.items()}
+    for index, insn in enumerate(instructions):
+        if insn.mnemonic not in {"bl", "blx"}:
+            continue
+        target = _parse_target(insn.op_str)
+        if target is None or target not in label_by_target:
+            continue
+        function_start = None
+        function_xref_count = 0
+        return_address = None
+        register_setup: tuple[tuple[str, str], ...] = ()
+        stack_setup: tuple[tuple[str, str], ...] = ()
+        if mode_name == "THUMB":
+            function_start = _find_enclosing_function_start(instructions, index, limit=512)
+            function_xref_count = 0 if function_start is None or function_xref_counts is None else function_xref_counts.get(function_start, 0)
+            return_address = _thumb_return_address(insn.address, insn.mnemonic)
+            register_setup = _extract_register_setup(instructions, index, function_start=function_start)
+            stack_setup = _extract_stack_setup(instructions, index, function_start=function_start)
+        findings.append(
+            TrackedCallsite(
+                label=label_by_target[target],
+                file_name=file_name,
+                mode=mode_name,
+                address=insn.address,
+                offset=insn.address - file_base_address,
+                target_address=target,
+                mnemonic=insn.mnemonic,
+                function_start=function_start,
+                function_xref_count=function_xref_count,
+                return_address=return_address,
+                register_setup=register_setup,
+                stack_setup=stack_setup,
+            )
+        )
+    return findings
 
 
 def find_exact_shiny_checks(
@@ -386,14 +547,9 @@ def _scan_mode(
     return cmp_7_8, eor_count, lsr_16_count, windows, exact
 
 
-def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
-    _, _, arm_mode, thumb_mode = _load_capstone()
-
-    ranked: list[FileHeuristics] = []
-    xor_windows: list[CandidateWindow] = []
-    exact_findings: list[ExactFinding] = []
-    priority_candidates: list[str] = []
+def _load_extract_context(extract_dir: Path) -> tuple[PatchProfile | None, dict[str, int]]:
     matched_profile: PatchProfile | None = None
+    runtime_bases: dict[str, int] = {}
 
     rom_json_path = extract_dir / "rom.json"
     if rom_json_path.exists():
@@ -402,6 +558,7 @@ def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
         header = payload.get("header", {})
         from .nds import NdsHeader, RomFingerprint
 
+        runtime_bases["arm9.bin"] = int(header.get("arm9_ram_address", 0))
         matched_profile = match_patch_profile(
             RomFingerprint(
                 file_size=int(fingerprint.get("file_size", 0)),
@@ -441,6 +598,37 @@ def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
             ),
         )
 
+    overlay_json_path = extract_dir / "arm9_overlays.json"
+    if overlay_json_path.exists():
+        payload = json.loads(overlay_json_path.read_text(encoding="utf-8"))
+        for entry in payload:
+            file_name = f"overlay_{int(entry.get('overlay_id', 0)):04d}_file_{int(entry.get('file_id', 0)):04d}.bin"
+            runtime_bases[file_name] = int(entry.get("ram_address", 0))
+
+    return matched_profile, runtime_bases
+
+
+def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
+    _, _, arm_mode, thumb_mode = _load_capstone()
+
+    ranked: list[FileHeuristics] = []
+    xor_windows: list[CandidateWindow] = []
+    exact_findings: list[ExactFinding] = []
+    tracked_callsites: list[TrackedCallsite] = []
+    priority_candidates: list[str] = []
+    matched_profile, runtime_bases = _load_extract_context(extract_dir)
+    runtime_disassembly: dict[tuple[str, str], list[InstructionSnapshot]] = {}
+    call_edges: list[tuple[str, str, int, int]] = []
+
+    tracked_targets: dict[str, int] = {}
+    arm9_base = runtime_bases.get("arm9.bin")
+    if matched_profile is not None and arm9_base is not None:
+        for name in ("create_mon_wrapper", "create_mon_core", "shiny_check_wrapper", "shiny_check_predicate"):
+            try:
+                tracked_targets[name] = arm9_base + matched_profile.address_for(name).address
+            except KeyError:
+                continue
+
     for file_path in _iter_code_files(extract_dir):
         arm_cmp, arm_eor, arm_lsr, arm_windows, arm_exact = _scan_mode(file_path, file_path.name, "ARM", arm_mode)
         thumb_cmp, thumb_eor, thumb_lsr, thumb_windows, thumb_exact = _scan_mode(file_path, file_path.name, "THUMB", thumb_mode)
@@ -471,16 +659,53 @@ def analyze_extract_dir(extract_dir: Path) -> AnalysisReport:
         exact_findings.extend(thumb_exact)
         exact_findings.extend(arm_exact)
 
+        file_base_address = runtime_bases.get(file_path.name)
+        if file_base_address is not None:
+            for mode_name, mode_value in (("ARM", arm_mode), ("THUMB", thumb_mode)):
+                runtime_instructions = _disassemble(file_path, mode_value, file_base_address)
+                runtime_disassembly[(file_path.name, mode_name)] = runtime_instructions
+                for insn in runtime_instructions:
+                    if insn.mnemonic not in {"bl", "blx"}:
+                        continue
+                    target = _parse_target(insn.op_str)
+                    if target is None:
+                        continue
+                    call_edges.append((file_path.name, mode_name, insn.address, target))
+
+    function_xref_counts: dict[int, int] = {}
+    for _, mode_name, _, target in call_edges:
+        if mode_name != "THUMB":
+            continue
+        function_xref_counts[target] = function_xref_counts.get(target, 0) + 1
+
+    if tracked_targets:
+        for (file_name, mode_name), runtime_instructions in runtime_disassembly.items():
+            file_base_address = runtime_bases.get(file_name)
+            if file_base_address is None:
+                continue
+            tracked_callsites.extend(
+                find_tracked_callsites(
+                    file_name,
+                    mode_name,
+                    runtime_instructions,
+                    tracked_targets,
+                    file_base_address=file_base_address,
+                    function_xref_counts=function_xref_counts,
+                )
+            )
+
     ranked.sort(key=lambda item: (-item.score, item.file_name))
     priority_candidates = sorted(set(priority_candidates))
     xor_windows.sort(key=lambda item: (item.file_name, item.mode, item.address))
     exact_findings.sort(key=lambda item: (item.file_name, item.mode, item.address, item.label))
+    tracked_callsites.sort(key=lambda item: (item.label, item.file_name, item.mode, item.address))
     return AnalysisReport(
         extract_dir=extract_dir,
         matched_profile=matched_profile,
         ranked_files=tuple(ranked),
         priority_candidates=tuple(priority_candidates),
         exact_findings=tuple(exact_findings),
+        tracked_callsites=tuple(tracked_callsites),
         xor_windows=tuple(xor_windows[:40]),
     )
 

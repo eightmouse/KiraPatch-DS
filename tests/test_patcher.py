@@ -45,12 +45,50 @@ class PatcherTests(unittest.TestCase):
             resume_address=0x02066AF8,
             extra_rerolls=7,
         )
-        self.assertEqual(int.from_bytes(hook[:2], "little"), 0x480A)
-        self.assertEqual(decode_thumb_bl(hook[12:16], 0x02107724 + 12), 0x02066B64)
-        self.assertEqual(decode_thumb_bl(hook[18:22], 0x02107724 + 18), 0x02068A88)
+        self.assertEqual(int.from_bytes(hook[:2], "little"), 0x9800)
+        self.assertEqual(decode_thumb_bl(hook[22:26], 0x02107724 + 22), 0x02066B64)
+        self.assertEqual(decode_thumb_bl(hook[28:32], 0x02107724 + 28), 0x02068A88)
         self.assertEqual(int.from_bytes(hook[-8:-4], "little"), 7)
         self.assertEqual(int.from_bytes(hook[-4:], "little"), 0x02066AF9)
-        self.assertLessEqual(len(hook), 0xDC)
+        self.assertLessEqual(len(hook), 0x58)
+
+    def test_build_diamond_reroll_hook_supports_caller_return_filters(self) -> None:
+        unfiltered = build_diamond_reroll_hook(
+            cave_address=0x020F5CBC,
+            create_mon_core_address=0x02066B64,
+            shiny_check_wrapper_address=0x02068A88,
+            resume_address=0x02066AF8,
+            extra_rerolls=7,
+        )
+        filtered = build_diamond_reroll_hook(
+            cave_address=0x020F5CBC,
+            create_mon_core_address=0x02066B64,
+            shiny_check_wrapper_address=0x02068A88,
+            resume_address=0x02066AF8,
+            extra_rerolls=7,
+            caller_return_allowlist=(0x021D8119,),
+        )
+        self.assertGreater(len(filtered), len(unfiltered))
+        self.assertIn((0x021D8119).to_bytes(4, "little"), filtered)
+        self.assertIn((7).to_bytes(4, "little"), filtered)
+        self.assertLessEqual(len(filtered), 0x58)
+
+    def test_build_diamond_reroll_hook_supports_level_override_markers(self) -> None:
+        hook = build_diamond_reroll_hook(
+            cave_address=0x020F5CBC,
+            create_mon_core_address=0x02066B64,
+            shiny_check_wrapper_address=0x02068A88,
+            resume_address=0x02066AF8,
+            extra_rerolls=0,
+            caller_return_allowlist=(0x020778D9, 0x02077DB5),
+            level_override=100,
+        )
+        self.assertEqual(int.from_bytes(hook[:2], "little"), 0x980F)
+        self.assertIn((0x020778D9).to_bytes(4, "little"), hook)
+        self.assertIn((0x02077DB5).to_bytes(4, "little"), hook)
+        self.assertIn((0x2264).to_bytes(2, "little"), hook)
+        self.assertEqual(int.from_bytes(hook[-4:], "little"), 0x02066AF9)
+        self.assertLessEqual(len(hook), 0x58)
 
     def test_diamond_profile_declares_internal_hook_cave(self) -> None:
         profile = next(profile for profile in SUPPORTED_PATCH_PROFILES if profile.slug == "diamond-eu-rev5")
