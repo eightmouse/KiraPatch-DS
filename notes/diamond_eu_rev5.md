@@ -279,3 +279,12 @@ Next for the wild hook: a PKHeX legality check of the caught shinies straight fr
 `tools/pkhex_check_save.py` (port of the Gen 3 headless checker; `tools/pkhex_headless/Runner.cs`) loads a copy of a Gen 4 save with PKHeX.Core and runs its legality analysis on the party and every box, read-only. Runtime: PKHeX.Core 26.3.6.0 (the build pinned by the Gen 3 project, sha256 `71404b51...`), PowerShell 7.6 on .NET 10. Both live in the ignored `artifacts/`.
 
 `.work/diamond_test.sav`, after the first wild-hook build: both shinies caught with the hook (Bidoof, Route 201, L2) are **legal** with no Fishy notes. PKHeX identifies them as Diamond grass encounters with a Method 1 PID/IV relation (its label for the PID-then-IVs pattern that Method J ends in). It also traces each back to a valid boot seed (date, hour, delay), at frame 565 and frame 37. That confirms that commit distances can't be told apart from ordinary play in Gen 4. The unpatched starter (Turtwig) is legal too.
+
+melonDS, endgame Diamond save (a different trainer), 1/8 build: the user reports the shiny rate looked right while surfing and fishing. The two shinies caught are both **legal** with no notes at all:
+
+- Pelipper L36, surfing
+- Octillery L55, Super Rod
+
+PKHeX traces them to valid boot seeds at frames 22 and 390. They are the only Pokemon in the save met on the test date. The save's other 467 Pokemon are older imports (2009-2019, mostly other trainers), some of them edited, so its non-legal entries have nothing to do with the hook. The checker now also reports met date, ball and whether the Pokemon is the save owner's, to tell new catches from old ones.
+
+Surfing and fishing are now confirmed on the emulator as well as on the harness. Lead abilities (Keen Eye, Synchronize and the rest) are covered by the harness only so far.

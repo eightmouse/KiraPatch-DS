@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.5.1** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.5.2** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
 
-**0.5.1:** the first shinies made by the new hook passed PKHeX's legality check, read straight from the save, with no warnings. [Notes](docs/RELEASE_NOTES_0.5.1.md)
+**0.5.2:** surfing and fishing now confirmed too: on a second save, from a different trainer, a surfing shiny and a Super Rod shiny both passed PKHeX's legality check with no warnings. [Notes](docs/RELEASE_NOTES_0.5.2.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -26,7 +26,7 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | wild encounters (grass, surfing, fishing): working in a test build |
+| Pokemon - Diamond (EU) Rev 5 | yes | wild encounters (grass, surfing, fishing): working in a test build, shinies legal in PKHeX |
 | Pokemon - Pearl (EU) Rev 5 | yes | not started |
 | Pokemon - Platinum (EU) | yes | not started |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |

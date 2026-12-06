@@ -40,6 +40,7 @@ public static class Runner
                 is_shiny = pk.IsShiny, nature = pk.Nature.ToString(),
                 ivs = new[] { pk.IV_HP, pk.IV_ATK, pk.IV_DEF, pk.IV_SPE, pk.IV_SPA, pk.IV_SPD },
                 version = pk.Version.ToString(), met_location = pk.MetLocation, met_level = pk.MetLevel,
+                met_date = pk.MetDate?.ToString("yyyy-MM-dd"), ball = pk.Ball, own_trainer = pk.ID32 == sav.ID32,
                 fateful = pk.FatefulEncounter, is_egg = pk.IsEgg,
                 parsed = analysis.Parsed, valid = analysis.Valid,
                 encounter_type = enc.GetType().Name, encounter = enc.LongName,
