@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **0.7.0:** starters and gift Pokemon (Eevee, fossils); a shiny starter from melonDS is legal in PKHeX. [Notes](RELEASE_NOTES_0.7.0.md)
 - **0.6.0:** every wild Pokemon goes through the hook: Poke Radar, honey trees, legendaries and story battles; radar shiny patches left to the game. [Notes](RELEASE_NOTES_0.6.0.md)
 - **0.5.2:** surfing and fishing shinies confirmed in melonDS and legal in PKHeX, on a second save. [Notes](RELEASE_NOTES_0.5.2.md)
 - **0.5.1:** a headless PKHeX checker for DS saves; the first shinies from the new hook pass it with no warnings. [Notes](RELEASE_NOTES_0.5.1.md)

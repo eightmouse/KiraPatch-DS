@@ -10,6 +10,9 @@ reached through five entry points:
 - `0x0223CCDC` honey trees
 - `0x0223CD7C` scripted wild battles: legendaries, story Pokemon, the first battle
 
+Gift Pokemon (the starters, Eevee, fossils) come from `GiveMon` (`0x0204A048`,
+ARM9), which calls `CreateMon` with a random personality. It gets the same hook.
+
 At the start of each entry the hook:
 
 1. reads the RNG state `s0`; attempt 0 is the game's own attempt from `s0`
@@ -83,6 +86,11 @@ RADAR_CHAIN_STEP = 0x0205E480
 RADAR_CHAIN_RESET = 0x0205DD40
 HONEY_TREE_CLEAR = 0x021F522C     # overlay 5: the tree is used up
 MON_DATA_OT_ID = 7
+GIVE_MON = 0x0204A048             # every gift Pokemon, starters included (script command 0x96)
+STAMP_TRAINER = 0x0206A014        # ball, met data and the player as original trainer
+PARTY_ADD_MON = 0x0206B900
+PROFILE_TRAINER_ID = 0x020239BC
+LC_RANDOM = 0x0201B9EC
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,10 @@ ENTRIES = (
           {WILD_CREATE: "create", HONEY_TREE_CLEAR: "stub_nothing"}),
     Entry("scripted", SCRIPTED, 0x0223CDB8, bytes.fromhex("f8b588b0051c"), 0x18, 0, 4, None,
           {WILD_CREATE: "create"}),
+    Entry("gift", GIVE_MON, 0x0204A0C8, bytes.fromhex("f8b588b00e1c"), 0x18, 3, 4, None,
+          {ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", CREATE_MON: "stub_create_mon_rolled",
+           STAMP_TRAINER: "stub_stamp_trainer", SET_MON_DATA: "stub_set_mon_data", PARTY_ADD_MON: "stub_return_zero",
+           HEAP_FREE: "stub_nothing"}),
 )
 
 # Helper functions copied for the dry runs: name -> (start, end, redirects).
@@ -386,6 +398,35 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_halfword(0x2001)                 # movs r0,#1
     t.emit_halfword(0x6008)                 # str r0,[r1]
     t.emit_halfword(0x4770)                 # bx lr
+    t.label("stub_create_mon_rolled")       # CreateMon in GiveMon: CreateBoxMon's personality rolls, recorded
+    t.emit_halfword(0xB510)                 # push {r4,lr}
+    t.emit_halfword(0x9802)                 # ldr r0,[sp,#8]: has a fixed personality?
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("ne", "rolled_fixed")
+    t.emit_bl(LC_RANDOM)                    # personality = LCRandom() | LCRandom() << 16 (low half first)
+    t.emit_halfword(0x1C04)                 # adds r4,r0,#0
+    t.emit_bl(LC_RANDOM)
+    t.emit_halfword(0x0400)                 # lsls r0,r0,#16
+    t.emit_halfword(0x4320)                 # orrs r0,r4
+    t.emit_b("rolled_record")
+    t.label("rolled_fixed")
+    t.emit_halfword(0x9803)                 # ldr r0,[sp,#0xc]: the fixed personality
+    t.label("rolled_record")
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x6048)                 # str r0,[r1,#4]
+    t.emit_halfword(0x2001)                 # movs r0,#1
+    t.emit_halfword(0x6008)                 # str r0,[r1]
+    t.emit_halfword(0xBD10)                 # pop {r4,pc}
+    t.label("stub_stamp_trainer")           # sub_0206A014(mon, profile, ...): record the player's trainer ID
+    t.emit_halfword(0xB500)                 # push {lr}
+    t.emit_halfword(0x1C08)                 # adds r0,r1,#0
+    t.emit_bl(PROFILE_TRAINER_ID)
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x6088)                 # str r0,[r1,#8]
+    t.emit_halfword(0xBD00)                 # pop {pc}
+    t.label("stub_return_zero")             # Party_AddMon: report "not added", add nothing
+    t.emit_halfword(0x2000)                 # movs r0,#0
+    t.emit_halfword(0x4770)                 # bx lr
     t.label("stub_set_mon_data")            # SetMonData: record the OT ID, set nothing
     t.emit_halfword(0x2907)                 # cmp r1,#MON_DATA_OT_ID
     t.emit_b_cond("ne", "set_done")
@@ -501,15 +542,20 @@ def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
     rom = RomImage(clean)
     overlay_file = rom.overlay_file_id(OVERLAY_6)
     overlay6 = bytearray(rom.file_data(overlay_file))
+    arm9 = rom.arm9
     for e in ENTRIES:
-        at = e.start - OVERLAY_6_RAM
-        if overlay6[at:at + len(e.prologue)] != e.prologue:
-            raise ValueError(f"overlay 6 does not have the expected {e.name} entry")
-    hook = build_wild_hook(rom.arm9, bytes(overlay6), odds)
-    rom.add_arm9_autoload(BLOCK_START, hook.payload)
+        if _function(arm9, bytes(overlay6), e.start, e.start + len(e.prologue)) != e.prologue:
+            raise ValueError(f"the game does not have the expected {e.name} entry")
+    hook = build_wild_hook(arm9, bytes(overlay6), odds)
+    rom.add_arm9_autoload(BLOCK_START, hook.payload)   # code before the autoload data keeps its place
+    arm9_offset = rom.u32(0x20)
     for e in ENTRIES:
         site = e.start + 2
-        stub = BLOCK_START + hook.entry_offsets[e.name]
-        overlay6[site - OVERLAY_6_RAM:site - OVERLAY_6_RAM + 4] = encode_thumb_bl(site, stub)
+        bl = encode_thumb_bl(site, BLOCK_START + hook.entry_offsets[e.name])
+        if OVERLAY_6_RAM <= e.start < OVERLAY_6_RAM + len(overlay6):
+            overlay6[site - OVERLAY_6_RAM:site - OVERLAY_6_RAM + 4] = bl
+        else:
+            at = arm9_offset + site - 0x02000000
+            rom.data[at:at + 4] = bl
     rom.write_file(overlay_file, bytes(overlay6))
     return rom.finalize(), hook

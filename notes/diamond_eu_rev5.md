@@ -314,3 +314,24 @@ Harness (`tools/check_wild_entries.py`, with the save/party/trainer-ID/honey-spe
 - `tools/check_wild_hook.py` (grass, surfing, fishing) still passes with the generic hook.
 
 melonDS, endgame save, multi-entry build (1/8): a shiny Sentret came at the second Poke Radar chain encounter, with no freezes or glitches. PKHeX: **legal**, no notes. It is listed as a Diamond grass encounter (PKHeX files radar encounters under grass) and traces to a valid boot seed at frame 303. That confirms the per-entry stub, shared search and tail design on the emulator, through an entry other than `0x0223CA6C`. Honey trees and scripted battles use the same mechanism with different copied functions and are checked on the harness only; the save has no ready honey tree or uncaught legendary.
+
+## Gift Pokemon and Starters (rebuild)
+
+Starters and every other gift Pokemon (Eevee, fossils) come from `GiveMon` (`0x0204A048`, ARM9; only caller: script command `0x96`, `ScrCmd_GiveMon`). It calls `CreateMon(mon, species, level, 32, 0, 0, OT_ID_PLAYER_ID, 0)`: a random personality, which is `CreateBoxMon`'s first two rolls (low half first), then the IVs. `sub_0206A014` stamps the ball, met data and the player's trainer ID. Then `Party_AddMon` (`0x0206B900`) and `sub_0202C144` (Pokedex record). None of these reach `LCRandom` (call-graph walk). PKHeX lists every DP gift as `Shiny.Random`.
+
+The hook treats `GiveMon` as a sixth entry. Its stub is patched into the ARM9 code itself: inserting the autoload block doesn't move code, so ARM9 addresses keep their ROM offsets. The dry-run copy of `GiveMon` has these stand-ins:
+
+- `AllocMonZeroed`: returns the placeholder
+- `CreateMon`: makes `CreateBoxMon`'s two personality rolls and records the result
+- `sub_0206A014`: records `PlayerProfile_GetTrainerID(profile)`, the ID the game stamps
+- `SetMonData`: nothing (held item)
+- `Party_AddMon`: reports "not added", so the Pokedex record is skipped too
+- `Heap_Free`: nothing
+
+Harness (`check_wild_entries.py`, gift scenarios: Turtwig, Piplup, Eevee, Cranidos), 40 each at 1/16: all byte-identical to the unpatched game from the committed state. Real `CreateMon` ran once, and the Pokedex record and trainer stamp ran once. The harness stands in for the trainer stamp in both runs, because its name copy needs a real profile string. The trainer ID the hook uses is therefore proven on the emulator and in PKHeX, not on the harness. Cost: about 250,000 instructions per gift at 1/8 and 1 million at 1/2.
+
+Starter test ROM: `.work/diamond_starter_test.nds` at 1/2, a separate name so a new game doesn't touch the endgame save.
+
+melonDS, new game on the 1/2 starter build: shiny starters on 4-5 attempts, plus several shiny wild Pokemon. A 1-2 second freeze before the first Starly battle: that is the scripted entry's full search at 1/2 (5,678 attempts, about 26 million instructions), as predicted. The saved shiny Piplup is **legal** in PKHeX with no notes (a static gift with a Method 1 PID/IV relation), tracing to a valid boot seed at frame 138. That confirms the trainer ID the gift hook checks against.
+
+Performance at very high odds is the open problem for 1.0: about 4,500 instructions per wild dry run, so 1/2 means seconds of search. 1/8 has been smooth.

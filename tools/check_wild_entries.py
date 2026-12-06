@@ -39,8 +39,15 @@ SAVE_PARTY_GET = 0x0206BB1C
 SAVE_PROFILE_GET = 0x020238F4
 PROFILE_TRAINER_ID = 0x020239BC
 HONEY_TREE_SPECIES = 0x021F51D0
+RTC_WORK = 0x021C4808               # sGFRTCWork: the clock the met date is read from
+DEX_RECORD = 0x0202C144             # GiveMon: records the new Pokemon in the save
 SIDE_EFFECTS = {"radar set": dw.RADAR_CHAIN_SET, "radar step": dw.RADAR_CHAIN_STEP,
-                "radar reset": dw.RADAR_CHAIN_RESET, "honey tree cleared": dw.HONEY_TREE_CLEAR}
+                "radar reset": dw.RADAR_CHAIN_RESET, "honey tree cleared": dw.HONEY_TREE_CLEAR,
+                "dex record": DEX_RECORD,
+                # Ball, met data, the player as trainer. Its name copy needs a real profile, so the
+                # harness stands in for it (in the patched and unpatched runs alike); the hook takes
+                # the trainer ID from PlayerProfile_GetTrainerID itself.
+                "trainer stamp": dw.STAMP_TRAINER}
 GRASS = [(396, 2, 2), (399, 3, 3), (403, 4, 4), (81, 5, 5), (25, 6, 6), (401, 7, 7),
          (396, 8, 8), (399, 2, 2), (403, 3, 3), (81, 4, 4), (25, 5, 5), (401, 6, 6)]
 
@@ -62,7 +69,10 @@ class Field:
         cpu.write_u32(self.player_party + 4, 1)          # one Pokemon in the party
         self.lead = self.player_party + 8
         self._set_ability(lead_ability)
-        self.save, self.profile = cpu.alloc(0x10), cpu.alloc(0x10)
+        self.save, self.profile = cpu.alloc(0x10), cpu.alloc(0x40)
+        cpu.write_u32(self.profile + 0x10, OT_ID)        # where PlayerProfile_GetTrainerID reads it
+        # The clock as the game sees it once running: read OK, 2026-12-06 12:00:00.
+        cpu.write(RTC_WORK, struct.pack("<4I4I3I", 1, 0, 0, 0, 26, 12, 6, 0, 12, 0, 0))
         self.field = cpu.alloc(0x100)
         cpu.write_u32(self.field + 0xC, self.save)
         cpu.write_u32(self.field + 0x90, cpu.alloc(0x100))   # radar state: only the stood-in updates use it
@@ -72,7 +82,6 @@ class Field:
             cpu.write_u32(self.setup + 4 + 4 * slot, self.enemy_party)
         cpu.hle(SAVE_PARTY_GET, lambda: self.player_party)
         cpu.hle(SAVE_PROFILE_GET, lambda: self.profile)
-        cpu.hle(PROFILE_TRAINER_ID, lambda: OT_ID)
         cpu.hle(HONEY_TREE_SPECIES, lambda: honey_species)
         for name, address in SIDE_EFFECTS.items():
             cpu.hle(address, lambda name=name: self.calls.__setitem__(name, self.calls.get(name, 0) + 1))
@@ -87,6 +96,8 @@ class Field:
     def reset(self) -> None:
         self.calls.clear()
         self.cpu.write(self.enemy_party, struct.pack("<II", 6, 0) + bytes(6 * POKEMON_SIZE))
+        self.cpu.write_u32(self.player_party + 4, 1)     # just the lead; a gift joins as the second
+        self.cpu.write(self.player_party + 8 + POKEMON_SIZE, bytes(5 * POKEMON_SIZE))
 
     def params(self) -> int:
         params = self.cpu.alloc(0x14)
@@ -114,14 +125,18 @@ def run(cpu: DsCpu, f: Field, kind: str, seed: int, arg: dict, watch: dict | Non
         elif kind == "radar_chain":
             args = (arg["species"], arg["level"], 1, arg["shiny_patch"], OT_ID, f.params(), f.lead, f.setup)
             entry = dw.RADAR_CHAIN
+        elif kind == "gift":
+            args, entry = (0x0B, f.save, arg["species"], arg["level"], 0, 0x10, 0x0C), dw.GIVE_MON
         elif kind == "honey":
             args, entry = (f.field, f.setup), dw.HONEY_TREE
         else:
             args, entry = (f.field, arg["species"], arg["level"], f.setup), dw.SCRIPTED
         cpu.call(entry, *args, watch=watch or {})
         after = cpu.rng
-        count = cpu.read_u32(f.enemy_party + 4)
-        mon = decode_pokemon(cpu.read(f.enemy_party + 8, POKEMON_SIZE)) if count else None
+        party, index = (f.player_party, 1) if kind == "gift" else (f.enemy_party, 0)
+        count = cpu.read_u32(party + 4)
+        mon = decode_pokemon(cpu.read(party + 8 + index * POKEMON_SIZE, POKEMON_SIZE)) if count > index else None
+
         return mon, after, dict(f.calls)
     finally:
         cpu.heap_release(mark)
@@ -140,6 +155,10 @@ SCENARIOS = [
     ("scripted", "scripted battle (Dialga L47)", {"species": 483, "level": 47}, 66),
     ("scripted", "scripted battle, Synchronize lead (Azelf L50)", {"species": 482, "level": 50}, 28),
     ("scripted", "first battle (Starly L2)", {"species": 396, "level": 2}, 66),
+    ("gift", "starter (Turtwig L5)", {"species": 387, "level": 5}, 66),
+    ("gift", "starter (Piplup L5)", {"species": 393, "level": 5}, 66),
+    ("gift", "gift Eevee L5", {"species": 133, "level": 5}, 66),
+    ("gift", "fossil (Cranidos L20)", {"species": 408, "level": 20}, 66),
 ]
 
 
@@ -162,7 +181,7 @@ def main() -> int:
             continue
         fp, fv = Field(patched_cpu, ability, 415), Field(vanilla_cpu, ability, 415)
         entry = {"radar_patch": dw.RADAR_PATCH, "radar_chain": dw.RADAR_CHAIN,
-                 "honey": dw.HONEY_TREE, "scripted": dw.SCRIPTED}[kind]
+                 "honey": dw.HONEY_TREE, "scripted": dw.SCRIPTED, "gift": dw.GIVE_MON}[kind]
         left_alone = arg.get("shiny_patch", 0) != 0
         scenario_made = scenario_shiny = moved = 0
         seen_effects: set[str] = set()
@@ -171,7 +190,7 @@ def main() -> int:
             committed, creates = [], []
             mon, after, effects = run(patched_cpu, fp, kind, seed, arg, watch={
                 entry + 6: lambda c: committed.append(c.rng),
-                REAL_CREATE: lambda c: creates.append(1)})
+                (dw.CREATE_MON + 2 if kind == "gift" else REAL_CREATE): lambda c: creates.append(1)})
             own = run(vanilla_cpu, fv, kind, seed, arg)
             start = committed[0] if committed else seed
             replay = run(vanilla_cpu, fv, kind, start, arg)
