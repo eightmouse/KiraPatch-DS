@@ -28,3 +28,13 @@ manifests/rom_catalog.json
 
 # Local tooling: dependencies, runtimes, reports
 artifacts/
+
+# Local emulator (melonDS) and its settings, firmware and BIOS files
+*.exe
+melonDS*.toml
+melonDS*.ini
+wfcsettings.bin
+bios7.bin
+bios9.bin
+firmware.bin
+rtc.bin

@@ -8,9 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.3.0** is the current version: a research build. It runs Diamond's own Pokemon-generation code on a CPU emulator, the base for building the patch properly. It does not make legal shinies yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.4.0** is the current version: a research build. It finds and proves room in Diamond's memory for the real patch code. It does not make legal shinies yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
+
+**0.4.0:** room for the patch. 96 KB of Diamond's memory that the game never uses now holds new code, loaded by the game's own startup routine on every boot. A harmless test build proved it in melonDS: the space stayed untouched through real play. [Notes](docs/RELEASE_NOTES_0.4.0.md)
 
 **0.3.0:** the start of the rebuild. A test bench runs Diamond's own code that creates starters and wild Pokemon, from any point in the game's random numbers, and it matches an independent model of that code on thousands of tries. The wild-encounter code is now mapped step by step, and the plan for a patch that only ever picks Pokemon the unpatched game could make is written down. [Notes](docs/RELEASE_NOTES_0.3.0.md)
 
@@ -28,7 +30,7 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | research: harness and maps done, hook not rebuilt yet |
+| Pokemon - Diamond (EU) Rev 5 | yes | research: harness, maps and code space done, hook not rebuilt yet |
 | Pokemon - Pearl (EU) Rev 5 | yes | not started |
 | Pokemon - Platinum (EU) | yes | not started |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |
@@ -39,7 +41,6 @@ The experimental patch from 0.2.0 is still in the tool for research. It rerolls 
 
 **Coming next:**
 
-- resident free space large enough for a proper hook, proven with a harmless hook
 - the wild-encounter hook, every result checked against the unpatched game on the CPU harness
 - then starters, the other wild entry points (swarms, honey trees, the Poke Radar), eggs, gifts and legendaries
 - then Pearl, Platinum and HeartGold / SoulSilver
@@ -62,6 +63,7 @@ python kirapatch_ds.py patch "<rom>" --odds 64   # experimental Diamond test ROM
 - `src/kirapatch_ds/`: the tool (ROM parsing, extraction, analysis, per-ROM profiles, patcher)
 - `tools/ds_cpu.py`: CPU harness that runs the game's own generation code
 - `tools/check_harness.py`: checks the harness against an independent model of that code
+- `tools/build_space_test.py`: harmless test ROM that proves the free memory on an emulator
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)
 

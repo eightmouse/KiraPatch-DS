@@ -253,6 +253,18 @@ def encode_thumb_b_cond(from_address: int, target_address: int, condition: str) 
     condition_codes = {
         "eq": 0x0,
         "ne": 0x1,
+        "hs": 0x2,
+        "cs": 0x2,
+        "lo": 0x3,
+        "cc": 0x3,
+        "mi": 0x4,
+        "pl": 0x5,
+        "hi": 0x8,
+        "ls": 0x9,
+        "ge": 0xA,
+        "lt": 0xB,
+        "gt": 0xC,
+        "le": 0xD,
     }
     if condition not in condition_codes:
         raise ValueError(f"Unsupported Thumb condition code: {condition}")

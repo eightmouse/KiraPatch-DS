@@ -206,6 +206,27 @@ The current reroll hook calls `CreateBoxMon` again until it gets a shiny. That p
 
 Open questions before writing ARM code:
 
-- free space: overlay 6 is loaded at runtime, so the hook needs resident free space larger than the current `0x58`-byte cave
 - candidate placement: Gen 4 boots from a date/time seed, so a committed state must stay a plausible number of rolls ahead of the current one
 - the Poke Radar, swarms, honey trees, eggs, gifts and legendaries each need their own entry point
+
+## Free Space For Hook Code
+
+The `0x58`-byte cave at ARM9 `0xF5CBC` used by the 0.2.0 hook is suspect: it sits between data tables (small halfwords and code pointers), so its zeros are probably part of a table the game reads. The rebuild does not use it.
+
+Nothing after overlay 6 is free either: overlays 19-51 load directly after it (`0x02252440` onwards) while the player is in the field.
+
+Main RAM above the game's heaps is free:
+
+- the main arena runs from `0x0225FFA0` (the end of the largest overlay) to `0x023E0000`
+- at boot the game carves four heaps from the bottom of it (`0xD000 + 0x21000 + 0x1000 + 0x10D800` bytes, `game_init.c`), plus a few small tables, ending around `0x023A3000`
+- nothing else takes memory from the main arena, so `0x023C8000`-`0x023E0000` (96 KB) is never handed out
+
+New code gets there through the Nitro SDK's own boot mechanism: one more ARM9 autoload block (`src/kirapatch_ds/rom_layout.py`). The boot code (`crt0` `do_autoload`) copies each listed block to its destination before it clears BSS, so the block is in place on every boot and soft reset, with no loader code of our own. ARM9 grows by the block's size; the overlay table and the first overlay files move to free space at the end of the ROM.
+
+Proof so far (`tools/build_space_test.py`): a test ROM fills the whole 96 KB with a pattern, and a hook on wild creation (`0x0223C968`) sets the level to 1 if the pattern is intact, 100 if not (first build used 77/1, but the first wild Pokemon is the starter-selection Starly, which can't be fled and must be beaten, so the intact marker has to be low). In the CPU harness: the block loads at `0x023C8000`, 200 wild encounters give the same Pokemon and RNG state as the clean ROM except the level (1), and a damaged pattern gives level 100. Byte for byte the test ROM differs from the clean dump only in the header, the two autoload-list words in the module parameters, the appended block, and four bytes of overlay 6.
+
+melonDS, first build: the starter-selection Starly came out at level 77, so the block was loaded by the game's own boot code and the hook ran from it with the pattern intact at the first encounter. That battle can't be won at 77, hence the low marker.
+
+melonDS, second build: the starter Starly and every later wild encounter came out at level 1, so the 96 KB stayed intact through the starter battle and ordinary field play. The space is proven; the rebuild's hooks go there.
+
+Testing: all Diamond test ROMs are written to `.work/diamond_test.nds`, so melonDS keeps using the one save next to it (`.work/diamond_test.sav`, a game past the starter). A backup is in `.work/saves/`. Only tests of the starter itself need a new game.

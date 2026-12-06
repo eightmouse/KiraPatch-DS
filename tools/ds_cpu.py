@@ -57,9 +57,11 @@ DTCM_SIZE = 0x4000
 IO = 0x04000000
 IO_SIZE = 0x10000
 
-HEAP_START = 0x02300000
-HEAP_END = 0x023D0000
-STACK_TOP = 0x023F0000
+# Harness heap and stack sit in the game's own heap range, below 0x023C8000:
+# the space above it is where the patch's code lives.
+HEAP_START = 0x02280000
+HEAP_END = 0x023A0000
+STACK_TOP = 0x023C0000
 RETURN_SENTINEL = 0x023FFF00  # never executed: emulation stops when PC reaches it
 
 T_BIT = 0x20
@@ -249,11 +251,13 @@ class DsCpuError(RuntimeError):
 class DsCpu:
     """ARM9 + field overlays of one clean ROM, on Unicorn."""
 
-    def __init__(self, rom: Path | str | bytes | None = None, symbols: GameSymbols = DIAMOND_EU_REV5):
+    def __init__(self, rom: Path | str | bytes | None = None, symbols: GameSymbols = DIAMOND_EU_REV5,
+                 *, patched: bool = False):
+        """`patched=True` accepts a ROM built from this revision (no checksum check)."""
         if rom is None:
             rom = find_rom(symbols)
         self.rom = rom if isinstance(rom, bytes) else Path(rom).read_bytes()
-        if hashlib.sha1(self.rom).hexdigest() != symbols.sha1:
+        if not patched and hashlib.sha1(self.rom).hexdigest() != symbols.sha1:
             raise DsCpuError(f'ROM is not {symbols.name}')
         self.sym = symbols
         self.files = NitroFiles(self.rom)
