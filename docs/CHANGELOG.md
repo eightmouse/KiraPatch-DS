@@ -1,0 +1,10 @@
+# Changelog
+
+One line per release; the linked notes have the details. The README only shows the latest release.
+
+- **0.5.1:** a headless PKHeX checker for DS saves; the first shinies from the new hook pass it with no warnings. [Notes](RELEASE_NOTES_0.5.1.md)
+- **0.5.0:** the first real shiny hook, for Diamond's grass, surfing and fishing encounters, checked against the unpatched game and confirmed in melonDS. [Notes](RELEASE_NOTES_0.5.0.md)
+- **0.4.0:** 96 KB of unused memory in Diamond, loaded with new code by the game's own startup routine, proven in melonDS. [Notes](RELEASE_NOTES_0.4.0.md)
+- **0.3.0:** a test bench that runs Diamond's own Pokemon-making code, and a step-by-step map of the wild-encounter code. [Notes](RELEASE_NOTES_0.3.0.md)
+- **0.2.0:** tools for finding which code creates which Pokemon, a list of game revisions, and git rules that keep ROMs and saves out of the repo. [Notes](RELEASE_NOTES_0.2.0.md)
+- **0.1.0:** first version: reads DS ROMs, identifies them by checksum, extracts their code.
