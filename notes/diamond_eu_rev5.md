@@ -288,3 +288,29 @@ melonDS, endgame Diamond save (a different trainer), 1/8 build: the user reports
 PKHeX traces them to valid boot seeds at frames 22 and 390. They are the only Pokemon in the save met on the test date. The save's other 467 Pokemon are older imports (2009-2019, mostly other trainers), some of them edited, so its non-legal entries have nothing to do with the hook. The checker now also reports met date, ball and whether the Pokemon is the save owner's, to tell new catches from old ones.
 
 Surfing and fishing are now confirmed on the emulator as well as on the harness. Lead abilities (Keen Eye, Synchronize and the rest) are covered by the harness only so far.
+
+## Other Wild Entry Points (rebuild)
+
+Every wild Pokemon goes through `0x0223C968`, reached from five entries. The hook now covers all of them, each with its own small stub and one shared search:
+
+| Entry | What | Rolls before creation | State it changes (skipped in dry runs) |
+|---|---|---|---|
+| `0x0223CA6C` | grass, surfing, fishing; swarms only change its table (`0x0223B9A8` etc.) | Magnet Pull/Static, slot, level, Intimidate/Keen Eye | none |
+| `0x0223CC24` | Poke Radar shaking grass (called from `0x0223C31C`) | Magnet Pull/Static, slot | radar chain: `sub_0205E080`, `sub_0205E480`, `sub_0205DD40` |
+| `0x0223CBD4` | Poke Radar chain encounter; with r3 != 0 (shiny patch) it calls the radar's own shiny code `0x0223C854` | none | none |
+| `0x0223CCDC` | honey tree (`SetupAndStartHoneyTreeBattle`) | level 5-15, Hustle/Pressure/Vital Spirit | `ov05_021F522C` (tree used up) |
+| `0x0223CD7C` | scripted wild battles (`SetupAndStartWildBattle`, `SetupAndStartFirstBattle`): legendaries, story Pokemon, the first Starly | none | none |
+
+- Radar shiny patches (`0x0223CBD4` with r3 != 0) are left to the game: the hook hands straight over.
+- A static call-graph walk over the decomp (assembly and C) finds no path to `LCRandom` from any of the skipped helpers. Positive controls, `0x0223C968` and `0x0223D1BC`, do reach it. The harness also confirms the real updates run exactly as often as in the unpatched game.
+- PKHeX 26.3.6 marks every Diamond/Pearl static encounter `Shiny.Random` (no shiny locks in DP), so scripted battles may take the odds. Event-only Pokemon (Darkrai, Shaymin, Arceus) aren't reachable in Diamond.
+
+Hook layout: each entry's stub sets up a common frame (dry-run stack arguments, s0, budget, its dry-run copy, its own tail), then branches to the shared search. Each tail pops r0-r3 plus a free pushed register (the return address), redoes the entry's two replaced instructions and jumps back. The OT ID is now recorded by a `SetMonData(mon, 7, ...)` stand-in, the exact value the game gives the Pokemon, instead of being read from one entry's arguments. Block use: about 3.8 KB of the 96 KB.
+
+Harness (`tools/check_wild_entries.py`, with the save/party/trainer-ID/honey-species lookups stood in):
+
+- 12 scenarios × 40 encounters at 1/16: radar new chain, continuing, breaking, Synchronize; radar chain encounter and Cute Charm; radar shiny patch; honey tree and Hustle; scripted Dialga, Azelf with Synchronize, the first Starly. All passed: byte-identical to the unpatched game from the committed state, real creation exactly once, radar/honey updates identical, shiny patches untouched (40 of 40 shiny from the game's own code).
+- 8,000 scripted Starly encounters: 515 shinies, against 500 ± 43 expected. The earlier high counts (76/893 wild, 38/440 entries) were chance across small samples.
+- `tools/check_wild_hook.py` (grass, surfing, fishing) still passes with the generic hook.
+
+melonDS, endgame save, multi-entry build (1/8): a shiny Sentret came at the second Poke Radar chain encounter, with no freezes or glitches. PKHeX: **legal**, no notes. It is listed as a Diamond grass encounter (PKHeX files radar encounters under grass) and traces to a valid boot seed at frame 303. That confirms the per-entry stub, shared search and tail design on the emulator, through an entry other than `0x0223CA6C`. Honey trees and scripted battles use the same mechanism with different copied functions and are checked on the harness only; the save has no ready honey tree or uncaught legendary.

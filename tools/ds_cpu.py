@@ -280,6 +280,16 @@ class DsCpu:
             self.uc.hook_add(UC_HOOK_CODE, self._on_hle, begin=address, end=address)
         self.reset_ram()
 
+    def hle(self, address: int, handler) -> None:
+        """Replace the game function at `address` by `handler()` (its result goes to r0)."""
+        if address not in self._hle:
+            self.uc.hook_add(UC_HOOK_CODE, self._on_hle, begin=address, end=address)
+        self._hle[address] = handler
+
+    def arg(self, n: int) -> int:
+        """Argument n (0-3) of the function a stand-in replaces."""
+        return self._arg(n)
+
     # Memory image ---------------------------------------------------------
 
     def _build_image(self) -> list[tuple[int, bytes]]:

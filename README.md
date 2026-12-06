@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.5.2** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.6.0** is the current version: a test build. Every wild Pokemon in Diamond, legendaries included, can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs and gifts aren't covered yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
 
-**0.5.2:** surfing and fishing now confirmed too: on a second save, from a different trainer, a surfing shiny and a Super Rod shiny both passed PKHeX's legality check with no warnings. [Notes](docs/RELEASE_NOTES_0.5.2.md)
+**0.6.0:** every wild Pokemon now goes through the shiny hook: the Poke Radar, honey trees, legendaries and story battles too, besides grass, surfing and fishing. The radar's own shiny patches are left to the game. A radar shiny caught in melonDS is legal in PKHeX. [Notes](docs/RELEASE_NOTES_0.6.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -26,18 +26,18 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | wild encounters (grass, surfing, fishing): working in a test build, shinies legal in PKHeX |
+| Pokemon - Diamond (EU) Rev 5 | yes | all wild Pokemon (grass, water, Poke Radar, honey trees, legendaries): test build, shinies legal in PKHeX |
 | Pokemon - Pearl (EU) Rev 5 | yes | not started |
 | Pokemon - Platinum (EU) | yes | not started |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
-The `patch` command still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. The new wild hook is built with `tools/build_wild_test.py` for now, and will replace it in `patch` once it covers more encounters.
+The `patch` command still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. The new hook is built with `tools/build_wild_test.py` for now, and will replace it in `patch` once starters and eggs are covered.
 
 **Coming next:**
 
-- starters, the other wild entry points (swarms, honey trees, the Poke Radar), eggs, gifts and legendaries
+- starters, then eggs and gift Pokemon
 - then Pearl, Platinum and HeartGold / SoulSilver
 
 ## Usage
@@ -66,6 +66,7 @@ python tools/build_wild_test.py --odds 64
 - `tools/check_harness.py`: checks the harness against an independent model of that code
 - `tools/build_wild_test.py`: Diamond test ROM with the wild shiny hook (`--odds N`)
 - `tools/check_wild_hook.py`: checks the wild hook against the unpatched game on the CPU harness
+- `tools/check_wild_entries.py`: the same for the Poke Radar, honey trees and scripted battles
 - `tools/pkhex_check_save.py`: checks every Pokemon in a save with PKHeX.Core, headless and read-only
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)

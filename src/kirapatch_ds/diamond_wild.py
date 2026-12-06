@@ -1,19 +1,29 @@
-"""Shiny odds for Diamond's wild encounters, the KiraPatch way.
+"""Shiny odds for Diamond's wild Pokemon, the KiraPatch way.
 
-At the start of the wild-encounter function (overlay 6, `0x0223CA6C`) the hook:
+Every wild Pokemon is made by one creation step (overlay 6, `0x0223C968`),
+reached through five entry points:
+
+- `0x0223CA6C` grass, surfing and fishing (swarms only change its table)
+- `0x0223CC24` the Poke Radar's shaking grass
+- `0x0223CBD4` Poke Radar chains (a radar shiny patch uses the game's own
+  guaranteed-shiny code instead and is left alone)
+- `0x0223CCDC` honey trees
+- `0x0223CD7C` scripted wild battles: legendaries, story Pokemon, the first battle
+
+At the start of each entry the hook:
 
 1. reads the RNG state `s0`; attempt 0 is the game's own attempt from `s0`
 2. dry-runs further candidate states. Each dry run is the game's own code:
-   copies of the encounter function, the creation step and the two PID
-   helpers, run from the candidate state. Only the calls that would build the
-   Pokemon or hand it to the battle are replaced, by a stand-in that records
-   the personality value the game chose. Slot, level, lead abilities,
-   Synchronize, Cute Charm, repel and the PID loop all run as the game runs
-   them.
+   copies of the entry, the creation step and the personality helpers, run
+   from the candidate state. Only the calls that would build the Pokemon, hand
+   it to the battle, or update the radar chain or the honey tree are replaced,
+   by stand-ins; one of them records the personality value the game chose and
+   the OT ID it gives the Pokemon. Slot, level, lead abilities, Synchronize,
+   Cute Charm, repel and the PID loop all run as the game runs them.
 3. commits the first candidate whose Pokemon is shiny (or `s0` if none is
    found, if the game's own attempt is already shiny, or if the game's own
    attempt would be cancelled by a repel, Intimidate or Keen Eye)
-4. hands over to the game's untouched function, from the committed state
+4. hands over to the game's untouched entry, from the committed state
 
 Nothing is added to the game's own chain of rolls, and the shiny check is not
 touched: the Pokemon is exactly what the unpatched game makes from the
@@ -27,7 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .patcher import ThumbPatchBuilder, encode_thumb_bl
 from .rom_layout import RomImage
@@ -49,55 +59,82 @@ RNG_STATE = 0x021C4D48
 OVERLAY_6 = 6
 OVERLAY_6_RAM = 0x022396A0
 
-WILD_ENCOUNTER = 0x0223CA6C       # the hooked entry
+WILD_ENCOUNTER = 0x0223CA6C
+RADAR_CHAIN = 0x0223CBD4
+RADAR_PATCH = 0x0223CC24
+HONEY_TREE = 0x0223CCDC
+SCRIPTED = 0x0223CD7C
 WILD_CREATE = 0x0223C968
+RADAR_SHINY = 0x0223C854
+ADD_WILD_TO_BATTLE = 0x0223D1BC
+SLOT_ABILITY_CHECK = 0x0223CED4   # Magnet Pull / Static
+SLOT_TYPE_PICK = 0x0223CE44
 CREATE_WITH_NATURE = 0x02066D90
 CREATE_WITH_GENDER_NATURE_LETTER = 0x02066DD4
+GEN_PERSONALITY_BY_GENDER_NATURE = 0x02066E74
 CREATE_MON = 0x02066ACC
 ALLOC_MON_ZEROED = 0x020669C0
 ZERO_MON_DATA = 0x02066978
 SET_MON_DATA = 0x02067830
-ADD_WILD_TO_BATTLE = 0x0223D1BC
 HEAP_FREE = 0x02016A18
 GET_MON_BASE_STAT = 0x02068678    # loads the species' base data from the cartridge on every call
-SLOT_ABILITY_CHECK = 0x0223CED4   # Magnet Pull / Static
-SLOT_TYPE_PICK = 0x0223CE44
-GEN_PERSONALITY_BY_GENDER_NATURE = 0x02066E74
+RADAR_CHAIN_SET = 0x0205E080      # Poke Radar chain bookkeeping
+RADAR_CHAIN_STEP = 0x0205E480
+RADAR_CHAIN_RESET = 0x0205DD40
+HONEY_TREE_CLEAR = 0x021F522C     # overlay 5: the tree is used up
+MON_DATA_OT_ID = 7
 
-# (start, end) of each function the dry run copies. The ROM checksum fixes their bytes.
-COPIED = {
-    "wild_encounter": (WILD_ENCOUNTER, 0x0223CBD4),
-    "wild_create": (WILD_CREATE, WILD_ENCOUNTER),
-    "create_with_nature": (CREATE_WITH_NATURE, CREATE_WITH_GENDER_NATURE_LETTER),
-    "create_with_gender_nature_letter": (CREATE_WITH_GENDER_NATURE_LETTER, GEN_PERSONALITY_BY_GENDER_NATURE),
-    "slot_type_pick": (SLOT_TYPE_PICK, SLOT_ABILITY_CHECK),
-    "slot_ability_check": (SLOT_ABILITY_CHECK, 0x0223CF14),
-    "gen_personality": (GEN_PERSONALITY_BY_GENDER_NATURE, 0x02066EA4),
+
+@dataclass(frozen=True)
+class Entry:
+    """One entry point into wild creation, hooked right after its push."""
+    name: str
+    start: int
+    end: int
+    prologue: bytes           # push; the two instructions the hook replaces
+    push_size: int            # bytes the entry's push puts on the stack
+    stack_args: int           # stack arguments the entry reads (passed on to the dry runs)
+    ret_reg: int              # a pushed register the replaced instructions leave alone
+    skip: str | None = None   # "battler3": second Pokemon of a double; "r3": radar shiny patch
+    redirects: dict[int, str] = field(default_factory=dict)
+
+
+ENTRIES = (
+    Entry("wild", WILD_ENCOUNTER, RADAR_CHAIN, bytes.fromhex("f0b585b00391"), 0x14, 3, 4, "battler3",
+          {WILD_CREATE: "create", SLOT_ABILITY_CHECK: "slot_ability_check"}),
+    Entry("radar_chain", RADAR_CHAIN, RADAR_PATCH, bytes.fromhex("f0b583b0051c"), 0x14, 4, 4, "r3",
+          {WILD_CREATE: "create", RADAR_SHINY: "stub_nothing"}),
+    Entry("radar_patch", RADAR_PATCH, HONEY_TREE, bytes.fromhex("f0b585b0041c"), 0x14, 4, 5, None,
+          {WILD_CREATE: "create", SLOT_ABILITY_CHECK: "slot_ability_check", RADAR_CHAIN_SET: "stub_nothing",
+           RADAR_CHAIN_STEP: "stub_nothing", RADAR_CHAIN_RESET: "stub_nothing"}),
+    Entry("honey", HONEY_TREE, SCRIPTED, bytes.fromhex("f0b589b0051c"), 0x14, 0, 4, None,
+          {WILD_CREATE: "create", HONEY_TREE_CLEAR: "stub_nothing"}),
+    Entry("scripted", SCRIPTED, 0x0223CDB8, bytes.fromhex("f8b588b0051c"), 0x18, 0, 4, None,
+          {WILD_CREATE: "create"}),
+)
+
+# Helper functions copied for the dry runs: name -> (start, end, redirects).
+HELPERS = {
+    "create": (WILD_CREATE, WILD_ENCOUNTER, {
+        ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", SET_MON_DATA: "stub_set_mon_data",
+        HEAP_FREE: "stub_nothing", ADD_WILD_TO_BATTLE: "stub_add_to_battle", GET_MON_BASE_STAT: "stub_base_stat",
+        CREATE_WITH_NATURE: "create_with_nature",
+        CREATE_WITH_GENDER_NATURE_LETTER: "create_with_gender_nature_letter"}),
+    "create_with_nature": (CREATE_WITH_NATURE, CREATE_WITH_GENDER_NATURE_LETTER, {CREATE_MON: "stub_create_mon"}),
+    "create_with_gender_nature_letter": (CREATE_WITH_GENDER_NATURE_LETTER, GEN_PERSONALITY_BY_GENDER_NATURE, {
+        CREATE_MON: "stub_create_mon", GEN_PERSONALITY_BY_GENDER_NATURE: "gen_personality"}),
+    "gen_personality": (GEN_PERSONALITY_BY_GENDER_NATURE, 0x02066EA4, {GET_MON_BASE_STAT: "stub_base_stat"}),
+    "slot_ability_check": (SLOT_ABILITY_CHECK, 0x0223CF14, {SLOT_TYPE_PICK: "slot_type_pick"}),
+    "slot_type_pick": (SLOT_TYPE_PICK, SLOT_ABILITY_CHECK, {GET_MON_BASE_STAT: "stub_base_stat"}),
 }
 
-# The hook replaces `sub sp,#0x14; str r1,[sp,#0xc]` right after the entry's push.
-HOOK_SITE = WILD_ENCOUNTER + 2
-ENTRY_BYTES = bytes.fromhex("f0b585b003910027")    # push {r4-r7,lr}; sub sp,#0x14; str r1,[sp,#0xc]; movs r7,#0
-
-# Block layout (offsets from BLOCK_START).
-COPY_OFFSETS = {
-    "wild_encounter": 0x400,
-    "wild_create": 0x580,
-    "create_with_nature": 0x690,
-    "create_with_gender_nature_letter": 0x6E0,
-    "slot_type_pick": 0x780,
-    "slot_ability_check": 0x810,
-    "gen_personality": 0x850,
-}
-TABLE_OFFSET = 0x880              # LCG jumps of 2^k steps, 8 bytes each
-VARS_OFFSET = 0x980               # +0 reached, +4 personality, +8 next cache slot
-DUMMY_MON_OFFSET = 0x9C0          # what the copied AllocMonZeroed returns; never written
+CODE_SIZE = 0x600                 # hook code and literals; the copies follow
+VARS_SIZE = 0x10                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot
+DUMMY_MON_SIZE = 0x10             # what the copied AllocMonZeroed returns; never written
 # Base data the dry runs need (gender ratio, types), cached: the game reads it
 # from the cartridge on every GetMonBaseStat call, which made a search take
 # seconds on a real DS. Entries: (0x80000000 | species << 8 | field, value).
-CACHE_OFFSET = 0xA00
 CACHE_ENTRIES = 64
-BLOCK_SIZE = 0xC00
 
 
 def lcg_jump(steps: int) -> tuple[int, int]:
@@ -140,23 +177,79 @@ def search_span(window: int) -> int:
 
 
 @dataclass(frozen=True)
+class Layout:
+    copies: dict[str, int]    # name -> address of the copied function
+    table: int
+    vars: int
+    dummy: int
+    cache: int
+    end: int
+
+
+def _layout(table_bytes: int) -> Layout:
+    address = BLOCK_START + CODE_SIZE
+    copies = {}
+    for name, start, end in [(e.name, e.start, e.end) for e in ENTRIES] + [(n, s, e) for n, (s, e, _) in HELPERS.items()]:
+        address += (start - address) % 4                  # same position modulo 4 as the original
+        copies[name] = address
+        address += end - start
+    address = (address + 3) & ~3
+    table = address
+    vars_ = table + table_bytes
+    dummy = vars_ + VARS_SIZE
+    cache = dummy + DUMMY_MON_SIZE
+    return Layout(copies, table, vars_, dummy, cache, cache + 8 * CACHE_ENTRIES)
+
+
+@dataclass(frozen=True)
 class WildHook:
     odds: int
     attempts: int
     window: int
     stride: int
     span: int
-    payload: bytes          # the autoload block for BLOCK_START
-
-    @property
-    def vars_address(self) -> int:
-        return BLOCK_START + VARS_OFFSET
+    layout: Layout
+    entry_offsets: dict[str, int]   # where each entry's stub starts in the block
+    payload: bytes            # the autoload block for BLOCK_START
 
 
 def _function(arm9: bytes, overlay6: bytes, start: int, end: int) -> bytes:
     if OVERLAY_6_RAM <= start < OVERLAY_6_RAM + len(overlay6):
         return overlay6[start - OVERLAY_6_RAM:end - OVERLAY_6_RAM]
     return arm9[start - 0x02000000:end - 0x02000000]
+
+
+def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
+    """Per-entry stub: frame, stack arguments, skip check, then the shared search.
+
+    Frame (sp after `sub sp,#0x20`): [0..0xc] stack arguments for the dry runs,
+    [0x10] s0, [0x14] budget, [0x18] dry-run copy, [0x1c] this entry's tail,
+    [0x20..0x2c] r0-r3, [0x30] lr, [0x34 + push_size ...] the caller's stack arguments.
+    """
+    t.label(f"entry_{e.name}")
+    t.emit_halfword(0xB50F)                         # push {r0-r3,lr}
+    t.emit_halfword(0xB088)                         # sub sp,#0x20
+    for i in range(e.stack_args):
+        t.emit_halfword(0x9800 | ((0x34 + e.push_size) // 4 + i))   # ldr r0,[sp,#caller arg i]
+        t.emit_halfword(0x9000 | i)                 # str r0,[sp,#4i]
+    if e.skip == "battler3":
+        t.emit_halfword(0x9801)                     # ldr r0,[sp,#4]: battler
+        t.emit_halfword(0x2803)                     # cmp r0,#3
+        t.emit_b_cond("eq", f"tail_{e.name}")
+    elif e.skip == "r3":
+        t.emit_halfword(0x980B)                     # ldr r0,[sp,#0x2c]: r3
+        t.emit_halfword(0x2800)                     # cmp r0,#0
+        t.emit_b_cond("ne", f"tail_{e.name}")
+    t.emit_ldr_literal(0, f"lit_copy_{e.name}")
+    t.emit_halfword(0x9006)                         # str r0,[sp,#0x18]
+    t.emit_ldr_literal(0, f"lit_tail_{e.name}")
+    t.emit_halfword(0x9007)                         # str r0,[sp,#0x1c]
+    t.emit_b("search")
+    t.label(f"tail_{e.name}")                       # the game's own entry, from here on untouched
+    t.emit_halfword(0xB008)                         # add sp,#0x20
+    t.emit_halfword(0xBC0F | (1 << e.ret_reg))      # pop {r0-r3, ret_reg}: ret_reg = return into the entry
+    t.data += e.prologue[2:6]                       # the two replaced instructions
+    t.emit_halfword(0x4700 | (e.ret_reg << 3))      # bx ret_reg
 
 
 def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
@@ -168,29 +261,18 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     bits = span.bit_length() - 1
     if (1 << bits) != span or bits > 32:
         raise ValueError("span must be a power of two")
-
-    def at(name: str) -> int:
-        return BLOCK_START + COPY_OFFSETS[name]
+    layout = _layout(8 * bits)
 
     t = ThumbPatchBuilder()
     rng = "lit_rng"
+    for e in ENTRIES:
+        _emit_entry(t, e)
 
-    # ---- hook: entered by `bl` from 0x0223CA6E, after the entry's push {r4-r7,lr}.
-    # Frame: [sp+0..8] stack arguments for the dry runs, [sp+0xc] s0,
-    # [sp+0x10] dry-run budget, [sp+0x20..0x2c] r0-r3, [sp+0x30] lr,
-    # [sp+0x48..0x50] the caller's stack arguments (kind, battler, battle).
-    t.label("hook")
-    t.emit_halfword(0xB50F)                 # push {r0-r3,lr}
-    t.emit_halfword(0xB088)                 # sub sp,#0x20
-    for i in range(3):
-        t.emit_halfword(0x9812 + i)         # ldr r0,[sp,#0x48+4i]
-        t.emit_halfword(0x9000 + i)         # str r0,[sp,#4i]
-    t.emit_halfword(0x9801)                 # ldr r0,[sp,#4]: battler
-    t.emit_halfword(0x2803)                 # cmp r0,#3: second Pokemon of a double battle
-    t.emit_b_cond("eq", "run")
+    # ---- the shared search.
+    t.label("search")
     t.emit_ldr_literal(1, rng)
     t.emit_halfword(0x680F)                 # ldr r7,[r1]: s0
-    t.emit_halfword(0x9703)                 # str r7,[sp,#0xc]
+    t.emit_halfword(0x9704)                 # str r7,[sp,#0x10]
     t.emit_halfword(0x1C38)                 # adds r0,r7,#0
     t.emit_bl("eval")                       # attempt 0: the game's own
     t.emit_halfword(0x2801)                 # cmp r0,#1: made, not shiny?
@@ -217,7 +299,7 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_halfword(0x2500)                 # movs r5,#0: offset in the window
     t.emit_ldr_literal(7, "lit_attempts")   # candidates left to count
     t.emit_ldr_literal(0, "lit_budget")
-    t.emit_halfword(0x9004)                 # str r0,[sp,#0x10]
+    t.emit_halfword(0x9005)                 # str r0,[sp,#0x14]
     t.label("next_candidate")
     t.emit_ldr_literal(1, "lit_stride")
     t.emit_halfword(0x186D)                 # adds r5,r5,r1
@@ -240,52 +322,49 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_bl("eval")
     t.emit_halfword(0x2802)                 # cmp r0,#2: shiny?
     t.emit_b_cond("eq", "commit_r6")
-    t.emit_halfword(0x9904)                 # ldr r1,[sp,#0x10]
+    t.emit_halfword(0x9905)                 # ldr r1,[sp,#0x14]
     t.emit_halfword(0x3901)                 # subs r1,#1
-    t.emit_halfword(0x9104)                 # str r1,[sp,#0x10]
+    t.emit_halfword(0x9105)                 # str r1,[sp,#0x14]
     t.emit_b_cond("eq", "commit_s0")        # budget spent
     t.emit_halfword(0x2800)                 # cmp r0,#0: cancelled, doesn't count
     t.emit_b_cond("eq", "next_candidate")
     t.emit_halfword(0x3F01)                 # subs r7,#1
     t.emit_b_cond("ne", "next_candidate")
     t.label("commit_s0")
-    t.emit_halfword(0x9803)                 # ldr r0,[sp,#0xc]
+    t.emit_halfword(0x9804)                 # ldr r0,[sp,#0x10]
     t.emit_b("commit")
     t.label("commit_r6")
     t.emit_halfword(0x1C30)                 # adds r0,r6,#0
     t.label("commit")
     t.emit_ldr_literal(1, rng)
     t.emit_halfword(0x6008)                 # str r0,[r1]
-    t.label("run")                          # the game's own function, from here on untouched
-    t.emit_halfword(0xB008)                 # add sp,#0x20
-    t.emit_halfword(0xBC1F)                 # pop {r0-r4}: r4 = return into 0x0223CA72
-    t.emit_halfword(0xB085)                 # sub sp,#0x14      (replaced)
-    t.emit_halfword(0x9103)                 # str r1,[sp,#0xc]  (replaced)
-    t.emit_halfword(0x4720)                 # bx r4
+    t.emit_halfword(0x9807)                 # ldr r0,[sp,#0x1c]: this entry's tail
+    t.emit_halfword(0x4700)                 # bx r0
 
     # ---- eval(state): one dry run. Returns 0 cancelled, 1 made but not shiny, 2 shiny.
-    # Frame: the hook's frame starts at sp+0x18.
+    # The hook's frame starts at sp+0x18.
     t.label("eval")
     t.emit_halfword(0xB510)                 # push {r4,lr}
     t.emit_halfword(0xB084)                 # sub sp,#0x10
     t.emit_ldr_literal(1, rng)
     t.emit_halfword(0x6008)                 # str r0,[r1]
-    t.emit_ldr_literal(4, "lit_vars")
+    t.emit_ldr_literal(1, "lit_vars")
     t.emit_halfword(0x2000)                 # movs r0,#0
-    t.emit_halfword(0x6020)                 # str r0,[r4]: not reached yet
-    for i in range(3):
+    t.emit_halfword(0x6008)                 # str r0,[r1]: not reached yet
+    for i in range(4):
         t.emit_halfword(0x9806 + i)         # ldr r0,[sp,#0x18+4i]
         t.emit_halfword(0x9000 + i)         # str r0,[sp,#4i]
+    t.emit_halfword(0x9C0C)                 # ldr r4,[sp,#0x30]: the dry-run copy
     for reg in range(4):
         t.emit_halfword(0x9800 | (reg << 8) | (0x0E + reg))   # ldr rN,[sp,#0x38+4N]
-    t.emit_bl(at("wild_encounter"))
+    t.emit_halfword(0x47A0)                 # blx r4
+    t.emit_ldr_literal(4, "lit_vars")
     t.emit_halfword(0x2000)                 # movs r0,#0
     t.emit_halfword(0x6821)                 # ldr r1,[r4]
     t.emit_halfword(0x2900)                 # cmp r1,#0
     t.emit_b_cond("eq", "eval_done")        # cancelled before creation
     t.emit_halfword(0x6860)                 # ldr r0,[r4,#4]: personality
-    t.emit_halfword(0x9910)                 # ldr r1,[sp,#0x40]: encounter params
-    t.emit_halfword(0x6809)                 # ldr r1,[r1]: the OT ID the game gives the Pokemon
+    t.emit_halfword(0x68A1)                 # ldr r1,[r4,#8]: the OT ID the game gives the Pokemon
     t.emit_halfword(0x4048)                 # eors r0,r1
     t.emit_halfword(0x0C01)                 # lsrs r1,r0,#16
     t.emit_halfword(0x0400)                 # lsls r0,r0,#16
@@ -307,6 +386,14 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_halfword(0x2001)                 # movs r0,#1
     t.emit_halfword(0x6008)                 # str r0,[r1]
     t.emit_halfword(0x4770)                 # bx lr
+    t.label("stub_set_mon_data")            # SetMonData: record the OT ID, set nothing
+    t.emit_halfword(0x2907)                 # cmp r1,#MON_DATA_OT_ID
+    t.emit_b_cond("ne", "set_done")
+    t.emit_halfword(0x6810)                 # ldr r0,[r2]
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x6088)                 # str r0,[r1,#8]
+    t.label("set_done")
+    t.emit_halfword(0x4770)                 # bx lr
     t.label("stub_alloc_mon")               # AllocMonZeroed: a placeholder nobody writes
     t.emit_ldr_literal(0, "lit_dummy")
     t.emit_halfword(0x4770)
@@ -327,8 +414,8 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_halfword(0x42B5)                 # cmp r5,r6
     t.emit_b_cond("lo", "cache_scan")
     t.emit_bl(GET_MON_BASE_STAT)            # miss: the game's own lookup (r0, r1 unchanged)
-    t.emit_ldr_literal(5, "lit_cache_next")
-    t.emit_halfword(0x682E)                 # ldr r6,[r5]: offset of the slot to fill
+    t.emit_ldr_literal(5, "lit_vars")
+    t.emit_halfword(0x68EE)                 # ldr r6,[r5,#0xc]: offset of the slot to fill
     t.emit_ldr_literal(2, "lit_cache")
     t.emit_halfword(0x1992)                 # adds r2,r2,r6
     t.emit_halfword(0x6014)                 # str r4,[r2]
@@ -339,21 +426,21 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.emit_b_cond("lo", "cache_store")
     t.emit_halfword(0x2600)                 # movs r6,#0
     t.label("cache_store")
-    t.emit_halfword(0x602E)                 # str r6,[r5]
+    t.emit_halfword(0x60EE)                 # str r6,[r5,#0xc]
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
     t.label("cache_hit")
     t.emit_halfword(0x6868)                 # ldr r0,[r5,#4]
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
     t.label("stub_add_to_battle")           # ov06_0223D1BC: report success, add nothing
     t.emit_halfword(0x2001)
-    t.label("stub_nothing")                 # ZeroMonData, SetMonData, Heap_Free
+    t.label("stub_nothing")                 # ZeroMonData, Heap_Free, radar and honey-tree updates
     t.emit_halfword(0x4770)
 
     t.align(4)
-    for label, value in (
+    literals = [
         ("lit_rng", RNG_STATE),
         ("lit_golden", 0x9E3779B1),
-        ("lit_table", BLOCK_START + TABLE_OFFSET),
+        ("lit_table", layout.table),
         ("lit_attempts", attempts - 1),
         ("lit_budget", (attempts - 1) * MAX_ITERATION_FACTOR),
         ("lit_stride", stride),
@@ -362,65 +449,49 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
         ("lit_wrap_add", lcg_jump(stride - window)[1]),
         ("lit_step_mul", lcg_jump(stride)[0]),
         ("lit_step_add", lcg_jump(stride)[1]),
-        ("lit_vars", BLOCK_START + VARS_OFFSET),
-        ("lit_dummy", BLOCK_START + DUMMY_MON_OFFSET),
-        ("lit_cache", BLOCK_START + CACHE_OFFSET),
-        ("lit_cache_end", BLOCK_START + CACHE_OFFSET + 8 * CACHE_ENTRIES),
+        ("lit_vars", layout.vars),
+        ("lit_dummy", layout.dummy),
+        ("lit_cache", layout.cache),
+        ("lit_cache_end", layout.cache + 8 * CACHE_ENTRIES),
         ("lit_cache_bytes", 8 * CACHE_ENTRIES),
-        ("lit_cache_next", BLOCK_START + VARS_OFFSET + 8),
-    ):
+    ]
+    for e in ENTRIES:
+        literals.append((f"lit_copy_{e.name}", layout.copies[e.name] | 1))
+        literals.append((f"lit_tail_{e.name}", BLOCK_START + t.labels[f"tail_{e.name}"] | 1))
+    for label, value in literals:
         t.label(label)
         t.emit_word(value)
     code = t.build(BLOCK_START)
-    if len(code) > min(COPY_OFFSETS.values()):
+    if len(code) > CODE_SIZE:
         raise ValueError("hook code overlaps the copied functions")
 
-    def stub(name: str) -> int:
-        return BLOCK_START + t.labels[name]
+    def target(name: str) -> int:
+        return layout.copies[name] if name in layout.copies else BLOCK_START + t.labels[name]
 
-    redirects = {
-        "wild_encounter": {WILD_CREATE: at("wild_create"), SLOT_ABILITY_CHECK: at("slot_ability_check")},
-        "wild_create": {
-            ALLOC_MON_ZEROED: stub("stub_alloc_mon"),
-            ZERO_MON_DATA: stub("stub_nothing"),
-            SET_MON_DATA: stub("stub_nothing"),
-            HEAP_FREE: stub("stub_nothing"),
-            ADD_WILD_TO_BATTLE: stub("stub_add_to_battle"),
-            CREATE_WITH_NATURE: at("create_with_nature"),
-            CREATE_WITH_GENDER_NATURE_LETTER: at("create_with_gender_nature_letter"),
-            GET_MON_BASE_STAT: stub("stub_base_stat"),
-        },
-        "create_with_nature": {CREATE_MON: stub("stub_create_mon")},
-        "create_with_gender_nature_letter": {CREATE_MON: stub("stub_create_mon"),
-                                             GEN_PERSONALITY_BY_GENDER_NATURE: at("gen_personality")},
-        "slot_ability_check": {SLOT_TYPE_PICK: at("slot_type_pick")},
-        "slot_type_pick": {GET_MON_BASE_STAT: stub("stub_base_stat")},
-        "gen_personality": {GET_MON_BASE_STAT: stub("stub_base_stat")},
-    }
-
-    payload = bytearray(BLOCK_SIZE)
+    payload = bytearray(layout.end - BLOCK_START)
     payload[:len(code)] = code
-    for name, (start, end) in COPIED.items():
+    copies = [(e.name, e.start, e.end, e.redirects) for e in ENTRIES]
+    copies += [(name, start, end, redirects) for name, (start, end, redirects) in HELPERS.items()]
+    for name, start, end, redirects in copies:
         original = _function(arm9, overlay6, start, end)
         if len(original) != end - start:
             raise ValueError(f"{name}: not found")
-        copy, calls = relocate_thumb(original, start, at(name), redirects[name])
-        used = {target for _, _, target in calls}
-        missing = [hex(t) for t in redirects[name].values() if t not in used]
+        resolved = {old: target(new) for old, new in redirects.items()}
+        copy, calls = relocate_thumb(original, start, layout.copies[name], resolved)
+        used = {t_ for _, _, t_ in calls}
+        missing = [hex(t_) for t_ in resolved.values() if t_ not in used]
         if missing:
             raise ValueError(f"{name}: expected calls not found ({', '.join(missing)})")
-        offset = COPY_OFFSETS[name]
+        offset = layout.copies[name] - BLOCK_START
         payload[offset:offset + len(copy)] = copy
     for k in range(bits):
         mul, add = lcg_jump(1 << k)
-        payload[TABLE_OFFSET + 8 * k:TABLE_OFFSET + 8 * k + 8] = mul.to_bytes(4, "little") + add.to_bytes(4, "little")
-    for name, (start, end) in COPIED.items():
-        later = [o for o in COPY_OFFSETS.values() if o > COPY_OFFSETS[name]] + [TABLE_OFFSET]
-        if COPY_OFFSETS[name] + (end - start) > min(later):
-            raise ValueError(f"{name}: copy overlaps what follows it")
-    if TABLE_OFFSET + 8 * bits > VARS_OFFSET:
-        raise ValueError("jump table too long")
-    return WildHook(odds, attempts, window, stride, span, bytes(payload))
+        offset = layout.table - BLOCK_START + 8 * k
+        payload[offset:offset + 8] = mul.to_bytes(4, "little") + add.to_bytes(4, "little")
+    if layout.end > BLOCK_END:
+        raise ValueError("the hook does not fit in the free block")
+    entry_offsets = {e.name: t.labels[f"entry_{e.name}"] for e in ENTRIES}
+    return WildHook(odds, attempts, window, stride, span, layout, entry_offsets, bytes(payload))
 
 
 def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
@@ -430,12 +501,15 @@ def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
     rom = RomImage(clean)
     overlay_file = rom.overlay_file_id(OVERLAY_6)
     overlay6 = bytearray(rom.file_data(overlay_file))
-    entry = WILD_ENCOUNTER - OVERLAY_6_RAM
-    if overlay6[entry:entry + len(ENTRY_BYTES)] != ENTRY_BYTES:
-        raise ValueError("overlay 6 does not have the expected wild-encounter entry")
+    for e in ENTRIES:
+        at = e.start - OVERLAY_6_RAM
+        if overlay6[at:at + len(e.prologue)] != e.prologue:
+            raise ValueError(f"overlay 6 does not have the expected {e.name} entry")
     hook = build_wild_hook(rom.arm9, bytes(overlay6), odds)
     rom.add_arm9_autoload(BLOCK_START, hook.payload)
-    site = HOOK_SITE - OVERLAY_6_RAM
-    overlay6[site:site + 4] = encode_thumb_bl(HOOK_SITE, BLOCK_START)
+    for e in ENTRIES:
+        site = e.start + 2
+        stub = BLOCK_START + hook.entry_offsets[e.name]
+        overlay6[site - OVERLAY_6_RAM:site - OVERLAY_6_RAM + 4] = encode_thumb_bl(site, stub)
     rom.write_file(overlay_file, bytes(overlay6))
     return rom.finalize(), hook
