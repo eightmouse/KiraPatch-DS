@@ -163,3 +163,49 @@ Observed during emulator testing:
 - a pure passthrough hook moved into the internal ARM9 cave at `0xF5CBC` reached the starter battle cleanly and completed the first fight
 - the real reroll builds `1/4096_v6` and `1/64_v6` also reached the starter battle cleanly on the internal cave path
 - `1/64_v6` shows a small expected hitch before generation, and 20-30 wild encounters with no shiny is still statistically plausible at that rate
+
+## Generation Map (rebuild, from the pret decompilation)
+
+The pret `pokediamond` decompilation targets the US Diamond build, but its ARM9 and overlay 6 addresses match this EU Rev 5 dump byte for byte at every function checked below. That makes it the map for this revision.
+
+RNG:
+
+- `LCRandom` at `0x0201B9EC`: the Gen 3 LCRNG (`* 0x41C64E6D + 0x6073`), returns the high 16 bits
+- RNG state at `0x021C4D48`
+- unlike Gen 3, nothing advances it once per frame; only game events roll it
+
+Shared creation (ARM9):
+
+- `CreateMon` `0x02066ACC` -> `CreateBoxMon` `0x02066B64`: without a fixed PID, two rolls for the PID (low half first), then two rolls for the IVs. This is the starter path.
+- `CreateMonWithNature` `0x02066D90`: rolls PIDs (two rolls each) until `PID % 25` is the nature, then `CreateMon` with that fixed PID (two IV rolls).
+- `CreateMonWithGenderNatureLetter` `0x02066DD4`: Cute Charm and Unown.
+- The previous analysis labelled `0x02066D90` and `0x02066DD4` as "starter-scene" fixed-PID callers. They are these generic helpers, used by every wild encounter.
+
+Wild encounters (overlay 6, loaded at `0x022396A0`):
+
+- `0x0223CA6C` is the wild-generation entry. In order: Magnet Pull / Static slot chance (`0x0223CED4`), slot roll (`0x0223C5AC` grass, `0x0223C648` surfing, `0x0223C694` fishing), level (`0x0223D27C` grass, `0x0223C7E8` others; Hustle / Pressure / Vital Spirit), the Intimidate / Keen Eye cancel roll (`0x0223CF78`) and the repel check (`0x0223D030`), then `0x0223C968`.
+- `0x0223C968`: nature (Synchronize 50%, else `rand / 0xA3E`, `0x0223C78C`), then the PID loop and IVs via `CreateMonWithNature`, or the Cute Charm path.
+- `0x0223D1BC`: after creation, the held-item roll and the Unown / Burmy form, then the Pokemon joins the battle party. These rolls follow the IVs in the game's own sequence.
+- `0x0223C854`: the Poke Radar shiny path (`GenerateShinyPersonality`), separate from the above.
+- `0x0223CBD4`, `0x0223CC24`, `0x0223CCDC`, `0x0223CD7C`: the other wild entry points (radar, swarms and similar, and two fixed setups), all ending in `0x0223C968`.
+
+## CPU Harness
+
+`tools/ds_cpu.py` runs the game's own code from any RNG state: ARM9 with its autoload sections and BSS, plus overlays 5 and 6, on Unicorn. The five Nitro SDK file calls are served from the ROM's own file table and the heap calls by a bump allocator, so base stats, EXP tables and names come through the game's own loaders.
+
+`tools/check_harness.py` compares it with an independent model written from the decompilation. On 2,000 random states each, `CreateMon` (starter path), `CreateMonWithNature` and a full grass encounter through `0x0223CA6C` all match: slot, species, level, PID, IVs, OT ID and the RNG state after the IVs.
+
+## Rebuild Plan
+
+The current reroll hook calls `CreateBoxMon` again until it gets a shiny. That puts extra rolls in the middle of the game's sequence, the flaw the Gen 3 KiraPatch moved away from. The rebuild follows the KiraPatch design instead:
+
+1. At the entry of the generation step (`0x0223CA6C` for wild encounters, the starter's `CreateMon` call for starters), read the RNG state.
+2. Dry-run candidate states on a private copy: the game's own slot, level, ability and nature steps, then the PID loop, and check shininess against the trainer's ID.
+3. Commit the first shiny candidate's state (or keep the original if none) and let the game's function run untouched.
+4. Check the result and retry if it differs from the dry run.
+
+Open questions before writing ARM code:
+
+- free space: overlay 6 is loaded at runtime, so the hook needs resident free space larger than the current `0x58`-byte cave
+- candidate placement: Gen 4 boots from a date/time seed, so a committed state must stay a plausible number of rolls ahead of the current one
+- the Poke Radar, swarms, honey trees, eggs, gifts and legendaries each need their own entry point

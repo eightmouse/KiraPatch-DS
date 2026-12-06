@@ -25,3 +25,6 @@ dist/
 .vendor_access/
 .vendor_pkg/
 manifests/rom_catalog.json
+
+# Local tooling: dependencies, runtimes, reports
+artifacts/
