@@ -8,9 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.4.0** is the current version: a research build. It finds and proves room in Diamond's memory for the real patch code. It does not make legal shinies yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.5.0** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, and the shinies haven't been through a PKHeX check yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
+
+**0.5.0:** the first real shiny hook. In Diamond's wild encounters, the patch tries ahead with copies of the game's own code, picks a point where the game itself would make a shiny, and lets the untouched game make the Pokemon from there. On the test bench, every Pokemon matched what the unpatched game makes from that point. In melonDS, 1-in-8 test odds gave 5 shinies in about 35 encounters, with no pause before battles. [Notes](docs/RELEASE_NOTES_0.5.0.md)
 
 **0.4.0:** room for the patch. 96 KB of Diamond's memory that the game never uses now holds new code, loaded by the game's own startup routine on every boot. A harmless test build proved it in melonDS: the space stayed untouched through real play. [Notes](docs/RELEASE_NOTES_0.4.0.md)
 
@@ -30,19 +32,19 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | research: harness, maps and code space done, hook not rebuilt yet |
+| Pokemon - Diamond (EU) Rev 5 | yes | wild encounters (grass, surfing, fishing): working in a test build |
 | Pokemon - Pearl (EU) Rev 5 | yes | not started |
 | Pokemon - Platinum (EU) | yes | not started |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
-The experimental patch from 0.2.0 is still in the tool for research. It rerolls the game's creation code, which is the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal.
+The `patch` command still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. The new wild hook is built with `tools/build_wild_test.py` for now, and will replace it in `patch` once it covers more encounters.
 
 **Coming next:**
 
-- the wild-encounter hook, every result checked against the unpatched game on the CPU harness
-- then starters, the other wild entry points (swarms, honey trees, the Poke Radar), eggs, gifts and legendaries
+- a PKHeX legality check of the shinies, read straight from a save
+- starters, the other wild entry points (swarms, honey trees, the Poke Radar), eggs, gifts and legendaries
 - then Pearl, Platinum and HeartGold / SoulSilver
 
 ## Usage
@@ -58,12 +60,20 @@ python kirapatch_ds.py analyze "<rom>"           # code analysis (Diamond is the
 python kirapatch_ds.py patch "<rom>" --odds 64   # experimental Diamond test ROM (research only)
 ```
 
+To build the wild-hook test ROM (Diamond EU Rev 5, found in `.nds/` by checksum) into `.work/diamond_test.nds`:
+
+```powershell
+python tools/build_wild_test.py --odds 64
+```
+
 ## Development
 
 - `src/kirapatch_ds/`: the tool (ROM parsing, extraction, analysis, per-ROM profiles, patcher)
 - `tools/ds_cpu.py`: CPU harness that runs the game's own generation code
 - `tools/check_harness.py`: checks the harness against an independent model of that code
 - `tools/build_space_test.py`: harmless test ROM that proves the free memory on an emulator
+- `tools/build_wild_test.py`: Diamond test ROM with the wild shiny hook (`--odds N`)
+- `tools/check_wild_hook.py`: checks the wild hook against the unpatched game on the CPU harness
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)
 

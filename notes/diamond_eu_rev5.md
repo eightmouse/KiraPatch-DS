@@ -230,3 +230,46 @@ melonDS, first build: the starter-selection Starly came out at level 77, so the 
 melonDS, second build: the starter Starly and every later wild encounter came out at level 1, so the 96 KB stayed intact through the starter battle and ordinary field play. The space is proven; the rebuild's hooks go there.
 
 Testing: all Diamond test ROMs are written to `.work/diamond_test.nds`, so melonDS keeps using the one save next to it (`.work/diamond_test.sav`, a game past the starter). A backup is in `.work/saves/`. Only tests of the starter itself need a new game.
+
+## Wild Hook (rebuild)
+
+Code: `src/kirapatch_ds/diamond_wild.py` (with `thumb_reloc.py`), test ROM `tools/build_wild_test.py`, check `tools/check_wild_hook.py`.
+
+The hook replaces the 4 bytes after the push at the wild entry `0x0223CA6C` (`sub sp,#0x14; str r1,[sp,#0xc]`) with a `bl` into the free block. The entry's own push has already saved r4-r7 and lr, so the hook can use r4-r7 freely. When it is done it redoes the two replaced instructions and jumps to `0x0223CA72`: the real encounter runs at exactly the game's own stack depth.
+
+Dry runs use the game's own code, copied into the block (`thumb_reloc.py` re-encodes every `bl`/`blx`; the copies keep their position modulo 4 so literal pools still work):
+
+- `0x0223CA6C` (wild entry: Magnet Pull/Static, slot, level, Intimidate/Keen Eye, repel), its call to `0x0223C968` sent to the copy below
+- `0x0223C968` (creation step: Cute Charm roll, Synchronize/nature via `0x0223C78C`), with `AllocMonZeroed` returning a placeholder, `ZeroMonData`/`SetMonData`/`Heap_Free` doing nothing, `0x0223D1BC` (add to battle) reporting success, and the two PID helpers sent to their copies
+- `CreateMonWithNature` `0x02066D90` and `CreateMonWithGenderNatureLetter` `0x02066DD4`, with `CreateMon` replaced by a stand-in that records the personality value (stack argument 2)
+
+So everything up to the personality value is the game's own instructions; only the steps after it (building the Pokemon, IVs, held item, the battle party) are skipped. Shininess uses the OT ID from the encounter parameters (`+0`), the one `SetMonData(mon, 7, params)` gives the Pokemon.
+
+Search, as in the Gen 3 KiraPatch: attempt 0 is the game's own from `s0`. If it is shiny, or cancelled (repel, Intimidate, Keen Eye), `s0` is kept, so the hook never changes whether an encounter happens. Otherwise candidates sit at `(i * stride) mod window` past a start hashed from `s0` within the span; cancelled candidates don't count as attempts. The first shiny one is committed, else `s0`. The second Pokemon of a double battle (battler index 3) is left alone: the game makes it straight after the first, from where the first ended.
+
+Rolls made before the entry (the step-encounter rolls in `0x0223C470`/`0x0223C584`, the roamer roll in `0x0223D0E8`) don't constrain the committed state. None of them leaves a trace in the Pokemon, and `0x0223BE70`, a forced-encounter path (likely Sweet Scent), reaches the same entry with no encounter-rate rolls at all. That is unlike the Gen 3 mass-outbreak roll, which decided the species.
+
+Distance: Gen 4 seeds are date, hour and frame delay, so a valid-looking seed lies within a few hundred to a few thousand steps of almost any state. The commit distance (at most span + window, `0x1100000` at 1/16) therefore can't be traced to "too long after boot" the way Emerald's can. The span is still bounded.
+
+Cost: about 4,500 instructions per dry run. At 1/16 (529 attempts) a full search is about 2.4 million instructions, tens of milliseconds on the DS, during the battle transition.
+
+Not covered yet: the other wild entry points (`0x0223CBD4` Poke Radar and similar, `0x0223CC24` swarms/honey-type setups, `0x0223CCDC`, `0x0223CD7C`), starters, eggs, gifts, legendaries and roamers.
+
+Harness results (`tools/check_wild_hook.py --odds 16 --count 40 --chain 400`): 933 encounters over 15 situations (grass, surfing, Old and Super Rod; Synchronize, Cute Charm, Magnet Pull, Static, Intimidate, Keen Eye, Hustle, Pressure and Vital Spirit leads; repel; egg lead; second Pokemon of a double battle; 400 back to back). All of them passed:
+
+- every Pokemon was byte-identical to the unpatched game's from the committed state, with the same RNG state after
+- the game's creation code ran exactly once per encounter
+- the encounter was untouched whenever the game's own attempt was cancelled, and for the second Pokemon of a double battle
+- every commit was a shiny on the modelled candidate sequence, at most `0x105148F` steps ahead
+
+76 shinies came out of 893 searched encounters, against 55.8 ± 14.5 expected. To find out why, `tools/model_wild_search.py` models the search (grass, no lead ability) with numpy. The harness and the model agree on all 450 encounters checked one by one (half of them back to back), including which ones were shiny. The model's rate is on target: 1 in 16.1 at 1/16 (4,000 encounters), 1 in 63.8 at 1/64 (6,000), 1 in 3.99 at 1/4 (3,000). So the excess was chance across scenarios. The game's own Method J rate for the test trainer (TID 12345, SID 54321) is 1 in 8155 over 2^27 states, as expected.
+
+Cute Charm: when it applies (2 in 3), the personality value is fixed by gender and nature (`GenPersonalityByGenderAndNature`), so for most trainers no candidate can be shiny. That is how the game behaves, and the hook doesn't change it.
+
+melonDS, first wild-hook build (1/8): 4 shinies in about 30 encounters, 2 caught and saved, no crashes, and battles were smooth. But the game froze for 3-5 seconds before each battle. The cause: `GetMonBaseStat` (`0x02068678`) loads the species' base data from the cartridge on every call. The creation step asks it for the gender ratio once per candidate, about 1,100 file reads per encounter at 1/8. The harness serves files instantly, so it hid this.
+
+Fix: the dry runs look base data up through a 64-entry cache in the block, which asks the game's own `GetMonBaseStat` on a miss. Base data never changes, so the cache can't go stale. The Magnet Pull/Static slot pick (`0x0223CED4` -> `0x0223CE44`) and the Cute Charm personality helper (`0x02066E74`) are copied as well, so their lookups go through the cache. File opens per encounter, in the harness: 1,113 before, now 25 (the unpatched game: 19; the difference is the cache filling). The full check gives the same results as before and passes.
+
+melonDS, second wild-hook build (1/8, with the cache): shinies at encounters 12, 14, 15, 27 and 33 out of about 35 (4.4 expected). There was no freeze before battles any more, and battles played normally. Surfing and fishing are not yet tested on the emulator; the harness covers them.
+
+Next for the wild hook: a PKHeX legality check of the caught shinies straight from the save (the Gen 3 headless checker needs a Gen 4 port), the emulator on surfing and fishing, then the other wild entry points.

@@ -520,24 +520,28 @@ class DsCpu:
 
     def generate_wild(self, seed: int, table: list[tuple[int, int, int]], *, tid: int, sid: int,
                       lead: int, lead_ability: int, lead_is_egg: bool = False, kind: int = 0,
-                      repel: bool = False, ignore_lead_level: bool = False) -> WildResult:
+                      repel: bool = False, ignore_lead_level: bool = False, battler: int = 1,
+                      rod: int = 1, watch: dict | None = None) -> WildResult:
         """The game's wild encounter (overlay 6) from RNG state `seed`.
 
         `table` is the 12 encounter slots as (species, min level, max level);
         grass slots use min level. `kind` is 0 grass, 1 surfing, 2 fishing.
         `lead` is the address of the party's first Pokemon (see create_mon).
+        `rod` (fishing only) is 0 Old Rod, 1 Good Rod, 2 Super Rod.
+        `battler` is 1 for a single battle, 3 for the second Pokemon of a double.
+        `watch` adds code hooks ({address: callback(cpu)}) for the call.
         """
         if len(table) != 12:
             raise ValueError('an encounter table has 12 slots')
         mark = self.heap_mark()
         try:
             return self._generate_wild(seed, table, tid, sid, lead, lead_ability, lead_is_egg, kind,
-                                       repel, ignore_lead_level)
+                                       repel, ignore_lead_level, battler, rod, watch or {})
         finally:
             self.heap_release(mark)
 
     def _generate_wild(self, seed, table, tid, sid, lead, lead_ability, lead_is_egg, kind, repel,
-                       ignore_lead_level) -> WildResult:
+                       ignore_lead_level, battler, rod, watch) -> WildResult:
         slots = self.alloc(12 * 8)
         for i, (species, low, high) in enumerate(table):
             self.write(slots + 8 * i, struct.pack('<IHH', species, low, high))
@@ -547,8 +551,8 @@ class DsCpu:
                                        int(lead_is_egg), lead_ability))
         party = self.make_party()
         battle = self.alloc(0x40)
-        for battler in range(4):
-            self.write_u32(battle + 4 + 4 * battler, party)
+        for slot in range(4):
+            self.write_u32(battle + 4 + 4 * slot, party)
 
         created: dict[str, int] = {}
 
@@ -559,8 +563,8 @@ class DsCpu:
             created['after_ivs'] = cpu.rng
 
         self.rng = seed
-        made = self.call(self.sym.wild_encounter, lead, 0xFF, params, slots, kind, 1, battle,
-                         watch={self.sym.wild_create_mon: at_create, self.sym.add_wild_to_battle: at_add})
+        made = self.call(self.sym.wild_encounter, lead, rod if kind == 2 else 0xFF, params, slots, kind, battler, battle,
+                         watch={self.sym.wild_create_mon: at_create, self.sym.add_wild_to_battle: at_add, **watch})
         after = self.rng
         if not made or self.read_u32(party + 4) == 0:
             return WildResult(None, after, created.get('seed'), created.get('after_ivs'))
