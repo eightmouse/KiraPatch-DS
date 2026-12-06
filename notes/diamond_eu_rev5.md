@@ -273,3 +273,9 @@ Fix: the dry runs look base data up through a 64-entry cache in the block, which
 melonDS, second wild-hook build (1/8, with the cache): shinies at encounters 12, 14, 15, 27 and 33 out of about 35 (4.4 expected). There was no freeze before battles any more, and battles played normally. Surfing and fishing are not yet tested on the emulator; the harness covers them.
 
 Next for the wild hook: a PKHeX legality check of the caught shinies straight from the save (the Gen 3 headless checker needs a Gen 4 port), the emulator on surfing and fishing, then the other wild entry points.
+
+## Legality Check (PKHeX)
+
+`tools/pkhex_check_save.py` (port of the Gen 3 headless checker; `tools/pkhex_headless/Runner.cs`) loads a copy of a Gen 4 save with PKHeX.Core and runs its legality analysis on the party and every box, read-only. Runtime: PKHeX.Core 26.3.6.0 (the build pinned by the Gen 3 project, sha256 `71404b51...`), PowerShell 7.6 on .NET 10. Both live in the ignored `artifacts/`.
+
+`.work/diamond_test.sav`, after the first wild-hook build: both shinies caught with the hook (Bidoof, Route 201, L2) are **legal** with no Fishy notes. PKHeX identifies them as Diamond grass encounters with a Method 1 PID/IV relation (its label for the PID-then-IVs pattern that Method J ends in). It also traces each back to a valid boot seed (date, hour, delay), at frame 565 and frame 37. That confirms that commit distances can't be told apart from ordinary play in Gen 4. The unpatched starter (Turtwig) is legal too.

@@ -8,9 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.5.0** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, and the shinies haven't been through a PKHeX check yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.5.1** is the current version: a test build. Diamond's grass, surfing and fishing encounters can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. Starters, eggs, gifts and special encounters aren't covered yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
+
+**0.5.1:** the first shinies made by the new hook passed PKHeX's legality check, read straight from the save, with no warnings. The checker is now a tool in the repo. [Notes](docs/RELEASE_NOTES_0.5.1.md)
 
 **0.5.0:** the first real shiny hook. In Diamond's wild encounters, the patch tries ahead with copies of the game's own code, picks a point where the game itself would make a shiny, and lets the untouched game make the Pokemon from there. On the test bench, every Pokemon matched what the unpatched game makes from that point. In melonDS, 1-in-8 test odds gave 5 shinies in about 35 encounters, with no pause before battles. [Notes](docs/RELEASE_NOTES_0.5.0.md)
 
@@ -43,7 +45,6 @@ The `patch` command still builds the experimental patch from 0.2.0. That patch r
 
 **Coming next:**
 
-- a PKHeX legality check of the shinies, read straight from a save
 - starters, the other wild entry points (swarms, honey trees, the Poke Radar), eggs, gifts and legendaries
 - then Pearl, Platinum and HeartGold / SoulSilver
 
@@ -74,6 +75,7 @@ python tools/build_wild_test.py --odds 64
 - `tools/build_space_test.py`: harmless test ROM that proves the free memory on an emulator
 - `tools/build_wild_test.py`: Diamond test ROM with the wild shiny hook (`--odds N`)
 - `tools/check_wild_hook.py`: checks the wild hook against the unpatched game on the CPU harness
+- `tools/pkhex_check_save.py`: checks every Pokemon in a save with PKHeX.Core, headless and read-only
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)
 
