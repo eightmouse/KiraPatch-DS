@@ -401,3 +401,26 @@ Each egg must be byte-identical (gift) or store the identical personality and MT
 Results: `check_eggs.py --odds 16 --count 40` passes (280 eggs). Gift eggs: 5 shiny of 80, Manaphy untouched. Daycare at 1/16: 0 of 80 without Masuda, which looked low. At 1/4 the same cases give 6/16 and 2/16, and a Python model of the daycare search over 3,000 back-to-back eggs, on the game-matched MT, gives 1 in 17.3 against 1 in 16: chance. Masuda cases come out higher than the chosen odds (23 of 80 at 1/16) because the game's own Masuda bonus stacks on the search. That is deliberate, so Masuda still helps. All other entry checks, the wild check and the unit tests still pass.
 
 melonDS, endgame save, 1/8 build: parents were a Japanese Ditto holding an Everstone and a Blaziken, so both the Masuda step and the Everstone path were exercised. 4 Torchic eggs collected: **3 shiny, all 4 legal** in PKHeX with no notes. Per egg, about 49% is expected here (1/8 search plus the Masuda bonus). The save's other eggs (Dratini, Squirtle, Munchlax) are older and legal too.
+
+## Speed (1.0 work)
+
+Profile of a wild dry run at 1/16 (5,439 dry runs, `.work/profile_search.py`): 4,275 instructions each, **62% in `_u32_div_f`** (`0x020EBE8C`). That's `GetNatureFromPersonality` = `pid % 25`, about 25 times per dry run in the PID loop; Thumb on the ARM9 has no multiply-high, so the game uses software division. Another 15% was `LCRandom`.
+
+Two ARM-mode stand-ins, entered from Thumb through `bx pc` veneers (`_emit_fast_math`):
+
+- `fast_nature`: `pid % 25` as `pid - 25 * ((pid * 0x51EB851F) >> 35)` (`umull`). This is exact for every 32-bit value: with m = ceil(2^35 / 25), the error term 25m - 2^35 = 7 and 7 * 2^32 < 2^35. Used in place of `GetNatureFromPersonality` in the daycare dry run (the Everstone loop).
+- `fast_create_with_nature`: `CreateMonWithNature`'s loop (two LCG steps, low half first, until `pid % 25` is the nature), leaving the RNG after the last roll and recording the personality. Used in place of the copied `CreateMonWithNature` in `0x0223C968`'s dry-run copy. About 12 instructions per loop iteration instead of about 150.
+
+Why this is safe: the dry runs only choose which state to commit. The Pokemon is always made by the untouched game code from that state, and the harness checks it byte for byte. A wrong stand-in could only cost odds (a predicted shiny that isn't); it can't make an illegal Pokemon. All checks pass unchanged, including "every commit is shiny".
+
+Result: 956 instructions per wild dry run (4.5x). Of that, about 145 is the real encounter's own data encryption, amortised; about 310 is the fast loop, about 105 the game's `_s32_div_f` in the slot and nature rolls, and about 100 the search's bookkeeping. Worst wild encounter at 1/16: 2.4M -> 0.51M instructions.
+
+The real DS is slower than the earlier "2 cycles per instruction" guess. The user's 1/2 test (17-24M instructions) paused 1-2 s, so roughly 12-17M instructions per second. Estimates now: 1/8 well under 0.1 s; 1/2 about 0.3 s; 1/1 about 0.5 s on average with a long tail.
+
+Idea for 1/1 ("shiny first"): whether a PID pair is shiny is a cheap test on two consecutive LCRNG outputs (about 6 ARM instructions per position). Scan forward from a hashed start for shiny pairs; for each, dry-run the game's code from the starting points that could lead to it (up to ~128 back: prefix rolls plus the nature loop) and commit the first verified shiny. Whether to look at all is a probability (a coin from a hash of s0), so odds become q with P = q + (1 - q) * p. Expected cost about 0.1-0.2M instructions at any odds. Open questions: slot and level distribution of the chosen shinies (gap weighting), measured on the harness against vanilla.
+
+melonDS, endgame save, 1/2 build with the fast math: the user reports **no pause** before wild battles any more (before: 1-2 s). At 1/2 the work is about 3.9M instructions on average, at most 5.4M. Next measurement: 1/1, about 7.8M on average, with a tail (13% of encounters over 15M, 2% over 31M, worst 63M).
+
+melonDS, endgame save, 1/1 build: **no pauses** in wild battles (the user's test). So with the fast math, 1/1 to 1/8192 is pause-free for wild Pokemon, and the "shiny first" redesign isn't needed for 1.0.
+
+Daycare at 1/1 (harness, 12 eggs each): without an Everstone the median is 2.4M instructions (max 14M); with one, median 5.9M and max 61M. That tail is inherent. When the Everstone applies, a shiny egg also needs the matching nature, so the MT must be drawn about 25x more (about 200k draws on average at 1/1). Possible trim: an ARM-mode Mersenne Twister and nature loop for the dry runs (about 75 -> 20-25 instructions per draw).

@@ -117,6 +117,7 @@ MT_STATE = 0x021C4D4C             # 624 words
 MT_INDEX = 0x02105BA8
 MT_WORDS = 624
 MANAPHY = 490
+GET_NATURE = 0x02068884           # GetNatureFromPersonality: pid % 25 through the slow software division
 EGG_PARENT = 0x021EC8A8           # overlay 5: which parent passes its nature (Everstone, a 50% LCRNG roll)
 GET_BOX_MON_DATA = 0x020672BC     # decrypts the Pokemon's data on every call
 GET_BOX_MON_GENDER = 0x020689E8
@@ -165,7 +166,7 @@ ENTRIES = (
            PLAYER_NAME_STRING: "stub_alloc_mon", STAMP_EGG_TRAINER: "stub_stamp_trainer"}),
     Entry("daycare", EGG_PID, 0x021EC99C, bytes.fromhex("f8b500900025"), 0x18, 0, 4, None,
           {MT_RANDOM: "stub_mt_counted", SET_EGG_PID: "stub_record_egg_pid", EGG_PARENT: "egg_parent",
-           GET_BOX_MON_DATA: "stub_box_data"}, search="search_mt"),
+           GET_BOX_MON_DATA: "stub_box_data", GET_NATURE: "fast_nature"}, search="search_mt"),
 )
 
 # Helper functions copied for the dry runs: name -> (start, end, redirects).
@@ -173,9 +174,8 @@ HELPERS = {
     "create": (WILD_CREATE, WILD_ENCOUNTER, {
         ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", SET_MON_DATA: "stub_set_mon_data",
         HEAP_FREE: "stub_nothing", ADD_WILD_TO_BATTLE: "stub_add_to_battle", GET_MON_BASE_STAT: "stub_base_stat",
-        CREATE_WITH_NATURE: "create_with_nature",
+        CREATE_WITH_NATURE: "fast_create_with_nature",
         CREATE_WITH_GENDER_NATURE_LETTER: "create_with_gender_nature_letter"}),
-    "create_with_nature": (CREATE_WITH_NATURE, CREATE_WITH_GENDER_NATURE_LETTER, {CREATE_MON: "stub_create_mon"}),
     "create_with_gender_nature_letter": (CREATE_WITH_GENDER_NATURE_LETTER, GEN_PERSONALITY_BY_GENDER_NATURE, {
         CREATE_MON: "stub_create_mon", GEN_PERSONALITY_BY_GENDER_NATURE: "gen_personality"}),
     "gen_personality": (GEN_PERSONALITY_BY_GENDER_NATURE, 0x02066EA4, {GET_MON_BASE_STAT: "stub_base_stat"}),
@@ -329,6 +329,118 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
     t.emit_halfword(0x4700 | (e.ret_reg << 3))      # bx ret_reg
 
 
+# ---- A few ARM-mode instructions, for the two hot loops (Thumb on the ARM9 has no
+# multiply-high, so `x % 25` there needs the game's slow software division).
+NATURE_MAGIC, NATURE_SHIFT = 0x51EB851F, 3   # floor(x / 25) == (x * MAGIC) >> 35 for every 32-bit x
+LSL, LSR = 0, 1
+
+
+def _arm_dp(opcode: int, rd: int, rn: int, rm: int, shift: int = LSL, amount: int = 0, s: int = 0) -> int:
+    return 0xE0000000 | (opcode << 21) | (s << 20) | (rn << 16) | (rd << 12) | (amount << 7) | (shift << 5) | rm
+
+
+def arm_mov(rd, rm, shift=LSL, amount=0): return _arm_dp(0b1101, rd, 0, rm, shift, amount)
+def arm_orr(rd, rn, rm, shift=LSL, amount=0): return _arm_dp(0b1100, rd, rn, rm, shift, amount)
+def arm_add(rd, rn, rm, shift=LSL, amount=0): return _arm_dp(0b0100, rd, rn, rm, shift, amount)
+def arm_sub(rd, rn, rm): return _arm_dp(0b0010, rd, rn, rm)
+def arm_cmp(rn, rm): return _arm_dp(0b1010, 0, rn, rm, s=1)
+def arm_mov_imm(rd, imm8): return 0xE3A00000 | (rd << 12) | imm8
+def arm_mla(rd, rm, rs, rn): return 0xE0200090 | (rd << 16) | (rn << 12) | (rs << 8) | rm      # rd = rm * rs + rn
+def arm_umull(lo, hi, rm, rs): return 0xE0800090 | (hi << 16) | (lo << 12) | (rs << 8) | rm
+def arm_ldr(rd, rn, imm=0): return 0xE5900000 | (rn << 16) | (rd << 12) | imm
+def arm_str(rd, rn, imm=0): return 0xE5800000 | (rn << 16) | (rd << 12) | imm
+def arm_push(mask): return 0xE92D0000 | mask
+def arm_pop(mask): return 0xE8BD0000 | mask
+ARM_BX_LR = 0xE12FFF1E
+
+
+class _ArmBlock:
+    """ARM code entered from Thumb through a `bx pc` veneer; literals follow the code."""
+
+    def __init__(self, t: ThumbPatchBuilder, label: str) -> None:
+        t.align(4)
+        t.label(label)                        # Thumb callers land here
+        t.emit_halfword(0x4778)               # bx pc: on to the ARM code below, in ARM state
+        t.emit_halfword(0x46C0)               # nop
+        self.t, self.code, self.labels, self.fixups, self.literals = t, [], {}, [], {}
+
+    def here(self, name: str) -> None:
+        self.labels[name] = len(self.code)
+
+    def op(self, word: int) -> None:
+        self.code.append(word)
+
+    def ldr_literal(self, rd: int, value: int) -> None:
+        self.fixups.append(("lit", len(self.code), rd, value))
+        self.code.append(0)
+
+    def b(self, cond: int, name: str) -> None:
+        self.fixups.append(("b", len(self.code), cond, name))
+        self.code.append(0)
+
+    def finish(self) -> None:
+        values = list(dict.fromkeys(v for kind, _, _, v in self.fixups if kind == "lit"))
+        lit_at = {v: len(self.code) + i for i, v in enumerate(values)}
+        words = self.code + values
+        for kind, at, a, v in self.fixups:
+            if kind == "lit":
+                words[at] = 0xE59F0000 | (a << 12) | ((lit_at[v] - at - 2) * 4)
+            else:
+                words[at] = (a << 28) | 0x0A000000 | ((self.labels[v] - at - 2) & 0xFFFFFF)
+        for word in words:
+            self.t.emit_word(word)
+
+
+def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int) -> None:
+    """Stand-ins for the dry runs' two hot spots; same results, verified on the harness.
+
+    fast_nature: GetNatureFromPersonality(pid) = pid % 25.
+    fast_create_with_nature: CreateMonWithNature's personality loop (two LCRandom
+    rolls, low half first, until pid % 25 is the nature; RNG left after the last
+    roll), then the CreateMon stand-in's record. Arguments as CreateMonWithNature:
+    r0 mon, r1 species, r2 level, r3 IVs, [sp] nature.
+    """
+    a = _ArmBlock(t, "fast_nature")
+    a.ldr_literal(12, NATURE_MAGIC)
+    a.op(arm_umull(1, 2, 0, 12))             # r2 = (pid * magic) >> 32
+    a.op(arm_mov(2, 2, LSR, NATURE_SHIFT))   # q = pid / 25
+    a.op(arm_add(1, 2, 2, LSL, 1))           # 3q
+    a.op(arm_add(1, 2, 1, LSL, 3))           # 25q
+    a.op(arm_sub(0, 0, 1))                   # pid - 25q
+    a.op(ARM_BX_LR)
+    a.finish()
+
+    a = _ArmBlock(t, "fast_create_with_nature")
+    a.op(arm_push(0x41F0))                   # push {r4-r8,lr}
+    a.op(arm_ldr(4, 13, 24))                 # r4 = nature (stack argument)
+    a.ldr_literal(5, RNG_STATE)
+    a.op(arm_ldr(6, 5))                      # r6 = RNG state
+    a.ldr_literal(7, LCG_MUL)
+    a.ldr_literal(8, LCG_ADD)
+    a.ldr_literal(12, NATURE_MAGIC)
+    a.here("loop")
+    a.op(arm_mla(6, 6, 7, 8))                # state = state * mul + add
+    a.op(arm_mov(0, 6, LSR, 16))             # low half
+    a.op(arm_mla(6, 6, 7, 8))
+    a.op(arm_mov(1, 6, LSR, 16))             # high half
+    a.op(arm_orr(0, 0, 1, LSL, 16))          # pid
+    a.op(arm_umull(1, 2, 0, 12))
+    a.op(arm_mov(2, 2, LSR, NATURE_SHIFT))
+    a.op(arm_add(1, 2, 2, LSL, 1))
+    a.op(arm_add(1, 2, 1, LSL, 3))
+    a.op(arm_sub(1, 0, 1))                   # pid % 25
+    a.op(arm_cmp(1, 4))
+    a.b(0x1, "loop")                         # bne loop
+    a.op(arm_str(6, 5))                      # the RNG where the loop left it
+    a.ldr_literal(1, vars_address)
+    a.op(arm_str(0, 1, 4))                   # record the personality
+    a.op(arm_mov_imm(2, 1))
+    a.op(arm_str(2, 1))                      # reached
+    a.op(arm_pop(0x41F0))                    # pop {r4-r8,lr}
+    a.op(ARM_BX_LR)
+    a.finish()
+
+
 def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     """The daycare egg's search, over the Mersenne Twister (MT).
 
@@ -351,7 +463,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     Frame as in `_emit_entry`; [0x0] Masuda countdown, [0x4] LCRNG, [0x10] trainer ID, [0x14] Masuda flag.
     """
     t.label("search_mt")
-    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_ldr_literal(1, "mtlit_rng")
     t.emit_halfword(0x6808)                 # ldr r0,[r1]
     t.emit_halfword(0x9001)                 # str r0,[sp,#4]: the LCRNG, kept
     t.emit_bl(SAVE_GET)
@@ -361,30 +473,30 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: the daycare
     t.emit_bl(MASUDA_CHECK)
     t.emit_halfword(0x9005)                 # str r0,[sp,#0x14]
-    t.emit_ldr_literal(0, "lit_mt_state")
-    t.emit_ldr_literal(1, "lit_mt_snapshot")
+    t.emit_ldr_literal(0, "mtlit_mt_state")
+    t.emit_ldr_literal(1, "mtlit_mt_snapshot")
     t.emit_bl("mt_copy")                    # snapshot the MT
-    t.emit_ldr_literal(0, "lit_mt_index")
+    t.emit_ldr_literal(0, "mtlit_mt_index")
     t.emit_halfword(0x6800)                 # ldr r0,[r0]
-    t.emit_ldr_literal(1, "lit_mt_snapshot_index")
+    t.emit_ldr_literal(1, "mtlit_mt_snapshot_index")
     t.emit_halfword(0x6008)                 # str r0,[r1]
-    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x2000)                 # movs r0,#0
     t.emit_halfword(0x6108)                 # str r0,[r1,#0x10]: draws so far
     t.emit_halfword(0x6148)                 # str r0,[r1,#0x14]: no parent data read yet
-    t.emit_ldr_literal(6, "lit_mt_attempts")
+    t.emit_ldr_literal(6, "mtlit_mt_attempts")
     t.label("mt_loop")
     t.emit_halfword(0x9801)                 # ldr r0,[sp,#4]
-    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_ldr_literal(1, "mtlit_rng")
     t.emit_halfword(0x6008)                 # str r0,[r1]: every dry run sees the real run's LCRNG
-    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x690D)                 # ldr r5,[r1,#0x10]: where this candidate starts
     t.emit_halfword(0x2000)                 # movs r0,#0
     t.emit_halfword(0x6008)                 # str r0,[r1]: not recorded yet
     t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: the daycare
     t.emit_halfword(0x9C06)                 # ldr r4,[sp,#0x18]: the dry-run copy
     t.emit_halfword(0x47A0)                 # blx r4
-    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x6808)                 # ldr r0,[r1]
     t.emit_halfword(0x2800)                 # cmp r0,#0
     t.emit_b_cond("eq", "mt_run")           # nothing recorded: hand over as is
@@ -417,12 +529,12 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_b_cond("ne", "mt_loop")
     t.emit_b("mt_run")                      # none shiny: the MT stays where the search ended
     t.label("mt_found")
-    t.emit_ldr_literal(0, "lit_mt_snapshot")
-    t.emit_ldr_literal(1, "lit_mt_state")
+    t.emit_ldr_literal(0, "mtlit_mt_snapshot")
+    t.emit_ldr_literal(1, "mtlit_mt_state")
     t.emit_bl("mt_copy")                    # restore the MT
-    t.emit_ldr_literal(0, "lit_mt_snapshot_index")
+    t.emit_ldr_literal(0, "mtlit_mt_snapshot_index")
     t.emit_halfword(0x6800)                 # ldr r0,[r0]
-    t.emit_ldr_literal(1, "lit_mt_index")
+    t.emit_ldr_literal(1, "mtlit_mt_index")
     t.emit_halfword(0x6008)                 # str r0,[r1]
     t.label("mt_burn")                      # draw up to the shiny candidate
     t.emit_halfword(0x2D00)                 # cmp r5,#0
@@ -432,7 +544,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_b("mt_burn")
     t.label("mt_run")
     t.emit_halfword(0x9801)                 # ldr r0,[sp,#4]
-    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_ldr_literal(1, "mtlit_rng")
     t.emit_halfword(0x6008)                 # str r0,[r1]: the LCRNG as it was
     t.emit_halfword(0x9807)                 # ldr r0,[sp,#0x1c]: this entry's tail
     t.emit_halfword(0x4700)                 # bx r0
@@ -448,7 +560,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.label("stub_mt_counted")              # MTRandom in the dry run: the real draw, counted
     t.emit_halfword(0xB500)                 # push {lr}
     t.emit_bl(MT_RANDOM)
-    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x690A)                 # ldr r2,[r1,#0x10]
     t.emit_halfword(0x3201)                 # adds r2,#1
     t.emit_halfword(0x610A)                 # str r2,[r1,#0x10]
@@ -456,17 +568,17 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     # The parents' data, read through the game's own functions once per search:
     # each read decrypts the Pokemon, and the parents don't change during a search.
     t.label("stub_box_gender")              # GetBoxMonGender(mon)
-    t.emit_ldr_literal(3, "lit_get_box_gender")
-    t.emit_ldr_literal(1, "lit_gender_key")
+    t.emit_ldr_literal(3, "mtlit_get_box_gender")
+    t.emit_ldr_literal(1, "mtlit_gender_key")
     t.emit_b("box_cached")
     t.label("stub_box_data")                # GetBoxMonData(mon, field, NULL): numeric fields only here
-    t.emit_ldr_literal(3, "lit_get_box_data")
+    t.emit_ldr_literal(3, "mtlit_get_box_data")
     t.label("box_cached")
     t.emit_halfword(0xB5F0)                 # push {r4-r7,lr}
     t.emit_halfword(0x1C06)                 # adds r6,r0,#0
     t.emit_halfword(0x1C0F)                 # adds r7,r1,#0
-    t.emit_ldr_literal(4, "lit_box_cache")
-    t.emit_ldr_literal(5, "lit_vars")
+    t.emit_ldr_literal(4, "mtlit_box_cache")
+    t.emit_ldr_literal(5, "mtlit_vars")
     t.emit_halfword(0x696D)                 # ldr r5,[r5,#0x14]: entries so far
     t.label("box_scan")
     t.emit_halfword(0x2D00)                 # cmp r5,#0
@@ -487,7 +599,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0x1C30)                 # adds r0,r6,#0
     t.emit_halfword(0x1C39)                 # adds r1,r7,#0 (r2 untouched)
     t.emit_halfword(0x4798)                 # blx r3: the game's own read
-    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x694A)                 # ldr r2,[r1,#0x14]
     t.emit_halfword(0x2A00 | BOX_CACHE_ENTRIES)   # cmp r2,#BOX_CACHE_ENTRIES
     t.emit_b_cond("hs", "box_done")
@@ -499,7 +611,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.label("box_done")
     t.emit_halfword(0xBDF0)                 # pop {r4-r7,pc}
     t.label("stub_record_egg_pid")          # Save_Daycare_SetEggPID(daycare, pid): record, store nothing
-    t.emit_ldr_literal(2, "lit_vars")
+    t.emit_ldr_literal(2, "mtlit_vars")
     t.emit_halfword(0x6051)                 # str r1,[r2,#4]
     t.emit_halfword(0x2001)                 # movs r0,#1
     t.emit_halfword(0x6010)                 # str r0,[r2]
@@ -714,7 +826,6 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     t.label("cache_hit")
     t.emit_halfword(0x6868)                 # ldr r0,[r5,#4]
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
-    _emit_daycare_search(t)
     t.label("stub_add_to_battle")           # ov06_0223D1BC: report success, add nothing
     t.emit_halfword(0x2001)
     t.label("stub_nothing")                 # ZeroMonData, Heap_Free, radar and honey-tree updates
@@ -755,6 +866,14 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     for label, value in literals:
         t.label(label)
         t.emit_word(value)
+    # The daycare search and the fast loops follow, with their own literals
+    # (Thumb literal loads reach only about 1 KB forward).
+    _emit_daycare_search(t)
+    t.align(4)
+    for label, value in literals:
+        t.label("mt" + label)
+        t.emit_word(value)
+    _emit_fast_math(t, layout.vars)
     code = t.build(BLOCK_START)
     if len(code) > CODE_SIZE:
         raise ValueError("hook code overlaps the copied functions")

@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.8.0** is the current version: a test build. Every Pokemon Diamond makes for you (wild, legendary, starters, gifts and eggs) can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. There's no patcher app yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.9.0** is the current version: a test build. Every Pokemon Diamond makes for you (wild, legendary, starters, gifts and eggs) can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. There's no patcher app yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
 
-**0.8.0:** eggs can be shiny too: daycare eggs (Everstone and the Masuda method included) and gift eggs. Shiny eggs from melonDS are legal in PKHeX. Every Pokemon Diamond makes for you is now covered. [Notes](docs/RELEASE_NOTES_0.8.0.md)
+**0.9.0:** the search is 4.5 times faster: no pauses before battles at any odds, 1 in 1 included. [Notes](docs/RELEASE_NOTES_0.9.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -37,7 +37,7 @@ The `patch` command still builds the experimental patch from 0.2.0. That patch r
 
 **Coming next:**
 
-- 1.0: a patcher app, and odds that never cause a pause
+- 1.0: the patcher app
 - then Pearl, Platinum and HeartGold / SoulSilver
 
 ## Usage
