@@ -335,3 +335,69 @@ Starter test ROM: `.work/diamond_starter_test.nds` at 1/2, a separate name so a 
 melonDS, new game on the 1/2 starter build: shiny starters on 4-5 attempts, plus several shiny wild Pokemon. A 1-2 second freeze before the first Starly battle: that is the scripted entry's full search at 1/2 (5,678 attempts, about 26 million instructions), as predicted. The saved shiny Piplup is **legal** in PKHeX with no notes (a static gift with a Method 1 PID/IV relation), tracing to a valid boot seed at frame 138. That confirms the trainer ID the gift hook checks against.
 
 Performance at very high odds is the open problem for 1.0: about 4,500 instructions per wild dry run, so 1/2 means seconds of search. 1/8 has been smooth.
+
+## Eggs (map, from the pret decompilation)
+
+Two separate mechanisms.
+
+### Gift eggs (scripted)
+
+- `ScrCmd_GiveEgg` (script command `0x97`) calls `ov05_SetEggStats` (`0x021ECF14`, overlay 5). That calls `CreateMon(mon, species, 1, 32, 0, 0, 0, 0)`: a random personality from the normal RNG (`CreateBoxMon`'s first two rolls, low half first), then IVs. The same shape as `GiveMon`. These are Riolu (Riley) and Happiny (the hiker); PKHeX lists both `Shiny.Random`.
+- `GiveEgg` (`script_pokemon_util.c`) also goes through `ov05_SetEggStats`, but its only caller (`scrcmd_12.s`) passes species `0x1EA` = 490, the Manaphy egg from Pokemon Ranger. It has its own shiny rules, so the hook must leave species 490 alone.
+
+### Daycare eggs
+
+1. `ov05_021ED378(daycare, party, fieldSystem)` (from `ov05_021D8F38`, every step) counts steps. At 255 steps with two Pokemon and no egg pending, it makes a compatibility roll: `LCRandom() * 100 / 0xFFFF < compatibility`. On success it calls `ov05_021EC944(daycare)`.
+2. `ov05_021EC944` makes the egg's personality from the **Mersenne Twister**, not the LCRNG:
+   - no Everstone (`ov05_021EC8A8` < 0): `pid = MTRandom()`
+   - Everstone: `MTRandom()` until `pid % 25` equals that parent's nature and `pid != 0`, at most 2,401 draws
+
+   Then `Save_Daycare_SetEggPID`. Declining the egg clears it (`ov05_021ECD64`); a new one is made at a later 255-step check.
+3. When the egg is collected, `ov05_Daycare_GiveEggToPlayer` (`0x021ED0CC`) calls `ov05_Daycare_CreateEgg` (`0x021ED00C`). That reads the stored PID, and if `Save_Daycare_MasudaCheck` (different languages) and it isn't shiny for the player's OT ID, it re-derives it with `PRandom(pid) = pid * 1812433253 + 1` up to 4 times until it is. Then `CreateMon` with that fixed PID; IVs and inheritance come from the LCRNG. The OT ID is the player's (`PlayerProfile_GetTrainerID`).
+
+Mersenne Twister (`math_util.c`): `MTRandom` `0x0201BA60`, state `sMTRNG_State` at `0x021C4D4C` (624 words, right after the LCRNG state `0x021C4D48`), index `sMTRNG_Cycles` at `0x02105BA8`, XOR table `0x02105BAC`. At boot `InitializeMainRNG` seeds it with the same date/time/delay value as the LCRNG. Besides eggs, it is drawn by many overlay 5 field functions (`ov05_021DD9BC` ... `ov05_021E083C`, dozens of call sites) and by `sub_0202A92C`, `sub_02061798` and `sub_0206252C`. So its position when an egg appears varies with ordinary play, just as the LCRNG's does.
+
+PKHeX has no PID/IV correlation for Gen 4 daycare eggs (`PIDIV: None`), so legality there rests on the PID being a real MT output processed by the game's own code. That is what the hook keeps.
+
+### Plan
+
+- **Gift eggs:** hook `ov05_SetEggStats` like `GiveMon`, with a dry-run copy whose `CreateMon` stand-in makes the two personality rolls and whose trainer stamp records `PlayerProfile_GetTrainerID`. Skip species 490. Overlay 5 code (resident in the field, which is when scripts run).
+- **Daycare eggs:** hook `ov05_021EC944`. The dry runs advance the MT instead of the LCRNG:
+  - snapshot the MT (624 words + index, about 2.5 KB) in the free block
+  - for each candidate, run a copy of `ov05_021EC944` with `Save_Daycare_SetEggPID` replaced by a recorder (the Everstone loop runs as the game runs it)
+  - apply the game's own Masuda step (`Save_Daycare_MasudaCheck`, `CalcShininessByOtIdAndPersonality`, `PRandom`) to the recorded PID, and check shininess against the player's trainer ID. It comes from the save through the field system that `ov05_021ED378` received (`[r4+0xC]` in `ov05_021D8F38`), or from the global `sSaveDataPtr` (`save.c`).
+  - restore the snapshot, move to the next candidate
+  - commit by restoring the snapshot and drawing up to the chosen candidate, then let the real `ov05_021EC944` run untouched
+- **Candidate placement:** the MT can't jump ahead cheaply, so candidates are reached by drawing. Use a window at a position hashed from the current MT output (as with the LCRNG, so a failed search isn't repeated on the next egg), and spread candidates by a stride. With an Everstone, neighbouring candidates often end on the same PID. A stride well above the Everstone loop's usual length (about 25 draws) keeps attempts independent, or attempts can be counted only when the result differs from the previous one.
+- **Cost:** an MT draw is about 50 instructions on average, including the occasional full twist. Fine at 1/8. The Everstone loop and the snapshot copies dominate; measure them.
+- **Harness:** the MT and overlay 5 copies need the same check as the other entries: byte-identical eggs from the committed MT state, real `SetEggPID` exactly once, Masuda and Everstone cases.
+
+### Implementation
+
+- **Gift eggs:** entry `gift_egg` at `ov05_SetEggStats`.
+  - That function pushes r0-r3 before pushing lr, so the hook goes 4 bytes in, after the second push. Entries now carry a hook offset, and overlays 5 and 6 are both supported.
+  - Dry-run copy stand-ins: `CreateMon` rolls and records the personality, `sub_0208089C` (trainer stamp) records `PlayerProfile_GetTrainerID`, `GetSpeciesName` and `PlayerProfile_GetPlayerName_NewString` return the placeholder, `String_Delete` does nothing.
+  - Species 490 (Manaphy) goes straight to the game's own code.
+- **Daycare eggs:** entry `daycare` at `ov05_021EC944`, with its own search over the MT (`_emit_daycare_search`).
+  - Inputs: the player's trainer ID via `sub_020225F8` (save) and `Save_PlayerData_GetProfile`, and the Masuda flag from the game's `Save_Daycare_MasudaCheck`.
+  - Snapshot: the MT (624 words + index) is saved in the block.
+  - Candidates are taken back to back: each dry run of the copied `ov05_021EC944` starts where the previous one stopped (a counting stand-in for `MTRandom` tracks the draws), so every candidate is a different personality, with or without an Everstone.
+  - Each result goes through the game's own Masuda step (`PRandom`, `CalcShininessByOtIdAndPersonality`).
+  - **Shiny found:** restore the snapshot and draw up to that candidate. **None:** the MT stays where the search ended. That is a later state the game reaches anyway, and the next egg never searches the same draws again (the inspection-paradox fix, without a hash).
+- **Found while checking:** the Everstone passes the nature only half the time, decided by an **LCRNG** roll inside `ov05_021EC8A8`.
+  - The first version made that roll in every dry run, so the search moved the LCRNG.
+  - The search now saves the LCRNG, puts it back before every dry run (each candidate sees the real run's roll) and before handing over. The check confirms the LCRNG is untouched.
+- **Cost:** each dry run read the parents (gender, species, held item, nature), and every read decrypts the Pokemon: about 19 million instructions per search at 1/8.
+  - The parent check `ov05_021EC8A8` is now copied too. Its `GetBoxMonData` / `GetBoxMonGender` calls, and the one in `ov05_021EC944`, go through a 16-entry per-search cache that asks the game's own functions on a miss.
+  - Result at 1/8: 0.48 million instructions without an Everstone, 5.5 million with one (the nature loop itself, about 25 draws per candidate).
+  - At 1/2 with an Everstone it is far over budget: part of the 1.0 speed work.
+
+Harness (`tools/check_eggs.py`; the Python MT is first checked against the game's `MTRandom` over 1,300 draws):
+- gift eggs: Riolu, Happiny, and Manaphy (left alone)
+- daycare: plain, Everstone, Masuda, Masuda + Everstone
+
+Each egg must be byte-identical (gift) or store the identical personality and MT state (daycare) when the unpatched code runs from the committed state. The real creation/store must run once, the committed MT state must be reachable from the start by ordinary draws, and the LCRNG must be untouched.
+
+Results: `check_eggs.py --odds 16 --count 40` passes (280 eggs). Gift eggs: 5 shiny of 80, Manaphy untouched. Daycare at 1/16: 0 of 80 without Masuda, which looked low. At 1/4 the same cases give 6/16 and 2/16, and a Python model of the daycare search over 3,000 back-to-back eggs, on the game-matched MT, gives 1 in 17.3 against 1 in 16: chance. Masuda cases come out higher than the chosen odds (23 of 80 at 1/16) because the game's own Masuda bonus stacks on the search. That is deliberate, so Masuda still helps. All other entry checks, the wild check and the unit tests still pass.
+
+melonDS, endgame save, 1/8 build: parents were a Japanese Ditto holding an Everstone and a Blaziken, so both the Masuda step and the Everstone path were exercised. 4 Torchic eggs collected: **3 shiny, all 4 legal** in PKHeX with no notes. Per egg, about 49% is expected here (1/8 search plus the Masuda bonus). The save's other eggs (Dratini, Squirtle, Munchlax) are older and legal too.

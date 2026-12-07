@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **0.8.0:** daycare eggs (Everstone, Masuda) and gift eggs; shiny eggs from melonDS are legal in PKHeX. [Notes](RELEASE_NOTES_0.8.0.md)
 - **0.7.0:** starters and gift Pokemon (Eevee, fossils); a shiny starter from melonDS is legal in PKHeX. [Notes](RELEASE_NOTES_0.7.0.md)
 - **0.6.0:** every wild Pokemon goes through the hook: Poke Radar, honey trees, legendaries and story battles; radar shiny patches left to the game. [Notes](RELEASE_NOTES_0.6.0.md)
 - **0.5.2:** surfing and fishing shinies confirmed in melonDS and legal in PKHeX, on a second save. [Notes](RELEASE_NOTES_0.5.2.md)

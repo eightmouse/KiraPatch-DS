@@ -11,7 +11,13 @@ reached through five entry points:
 - `0x0223CD7C` scripted wild battles: legendaries, story Pokemon, the first battle
 
 Gift Pokemon (the starters, Eevee, fossils) come from `GiveMon` (`0x0204A048`,
-ARM9), which calls `CreateMon` with a random personality. It gets the same hook.
+ARM9), and gift eggs (Riolu, Happiny) from `ov05_SetEggStats` (`0x021ECF14`);
+both call `CreateMon` with a random personality and get the same hook. The
+Manaphy egg (species 490, from Pokemon Ranger) is left alone.
+
+Daycare eggs take their personality from the Mersenne Twister instead, when
+`ov05_021EC944` stores it in the daycare. That entry gets its own search over
+the Mersenne Twister (see `_emit_daycare_search`).
 
 At the start of each entry the hook:
 
@@ -61,6 +67,9 @@ BLOCK_END = 0x023E0000
 RNG_STATE = 0x021C4D48
 OVERLAY_6 = 6
 OVERLAY_6_RAM = 0x022396A0
+OVERLAY_5 = 5
+OVERLAY_5_RAM = 0x021D74E0
+OVERLAYS = {OVERLAY_5: OVERLAY_5_RAM, OVERLAY_6: OVERLAY_6_RAM}
 
 WILD_ENCOUNTER = 0x0223CA6C
 RADAR_CHAIN = 0x0223CBD4
@@ -91,6 +100,27 @@ STAMP_TRAINER = 0x0206A014        # ball, met data and the player as original tr
 PARTY_ADD_MON = 0x0206B900
 PROFILE_TRAINER_ID = 0x020239BC
 LC_RANDOM = 0x0201B9EC
+SET_EGG_STATS = 0x021ECF14        # overlay 5: gift eggs (and the Manaphy egg, left alone)
+EGG_PID = 0x021EC944              # overlay 5: the daycare egg's personality, from the Mersenne Twister
+SPECIES_NAME = 0x0200AA50         # allocates a string
+STRING_DELETE = 0x02021A20
+PLAYER_NAME_STRING = 0x020239A0   # allocates a string
+STAMP_EGG_TRAINER = 0x0208089C
+SAVE_GET = 0x020225F8             # the save data (sSaveDataPtr)
+SAVE_PROFILE_GET = 0x020238F4
+SET_EGG_PID = 0x02023CB8
+MASUDA_CHECK = 0x02023CC8         # parents of different languages
+CALC_SHINY = 0x02068AAC           # CalcShininessByOtIdAndPersonality(otid, pid)
+P_RANDOM = 0x0201BA10             # pid * 1812433253 + 1: the Masuda re-derivation
+MT_RANDOM = 0x0201BA60
+MT_STATE = 0x021C4D4C             # 624 words
+MT_INDEX = 0x02105BA8
+MT_WORDS = 624
+MANAPHY = 490
+EGG_PARENT = 0x021EC8A8           # overlay 5: which parent passes its nature (Everstone, a 50% LCRNG roll)
+GET_BOX_MON_DATA = 0x020672BC     # decrypts the Pokemon's data on every call
+GET_BOX_MON_GENDER = 0x020689E8
+BOX_CACHE_ENTRIES = 16            # the parents' data a daycare search reads, per search
 
 
 @dataclass(frozen=True)
@@ -99,12 +129,18 @@ class Entry:
     name: str
     start: int
     end: int
-    prologue: bytes           # push; the two instructions the hook replaces
-    push_size: int            # bytes the entry's push puts on the stack
+    prologue: bytes           # the push(es), then the two instructions the hook replaces
+    push_size: int            # bytes the entry's pushes put on the stack
     stack_args: int           # stack arguments the entry reads (passed on to the dry runs)
     ret_reg: int              # a pushed register the replaced instructions leave alone
-    skip: str | None = None   # "battler3": second Pokemon of a double; "r3": radar shiny patch
+    skip: str | None = None   # "battler3": 2nd Pokemon of a double; "r3": radar shiny patch; "manaphy"
     redirects: dict[int, str] = field(default_factory=dict)
+    search: str = "search"    # "search" (LCRNG) or "search_mt" (Mersenne Twister)
+
+    @property
+    def hook_offset(self) -> int:
+        """Where the `bl` goes: right after the push that saves lr."""
+        return len(self.prologue) - 4
 
 
 ENTRIES = (
@@ -123,6 +159,13 @@ ENTRIES = (
           {ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", CREATE_MON: "stub_create_mon_rolled",
            STAMP_TRAINER: "stub_stamp_trainer", SET_MON_DATA: "stub_set_mon_data", PARTY_ADD_MON: "stub_return_zero",
            HEAP_FREE: "stub_nothing"}),
+    Entry("gift_egg", SET_EGG_STATS, 0x021ED00C, bytes.fromhex("0fb470b588b00e1c"), 0x20, 2, 4, "manaphy",
+          {GET_MON_BASE_STAT: "stub_base_stat", CREATE_MON: "stub_create_mon_rolled",
+           SET_MON_DATA: "stub_set_mon_data", SPECIES_NAME: "stub_alloc_mon", STRING_DELETE: "stub_nothing",
+           PLAYER_NAME_STRING: "stub_alloc_mon", STAMP_EGG_TRAINER: "stub_stamp_trainer"}),
+    Entry("daycare", EGG_PID, 0x021EC99C, bytes.fromhex("f8b500900025"), 0x18, 0, 4, None,
+          {MT_RANDOM: "stub_mt_counted", SET_EGG_PID: "stub_record_egg_pid", EGG_PARENT: "egg_parent",
+           GET_BOX_MON_DATA: "stub_box_data"}, search="search_mt"),
 )
 
 # Helper functions copied for the dry runs: name -> (start, end, redirects).
@@ -138,15 +181,18 @@ HELPERS = {
     "gen_personality": (GEN_PERSONALITY_BY_GENDER_NATURE, 0x02066EA4, {GET_MON_BASE_STAT: "stub_base_stat"}),
     "slot_ability_check": (SLOT_ABILITY_CHECK, 0x0223CF14, {SLOT_TYPE_PICK: "slot_type_pick"}),
     "slot_type_pick": (SLOT_TYPE_PICK, SLOT_ABILITY_CHECK, {GET_MON_BASE_STAT: "stub_base_stat"}),
+    "egg_parent": (EGG_PARENT, EGG_PID, {GET_BOX_MON_DATA: "stub_box_data", GET_BOX_MON_GENDER: "stub_box_gender"}),
 }
 
 CODE_SIZE = 0x600                 # hook code and literals; the copies follow
-VARS_SIZE = 0x10                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot
+VARS_SIZE = 0x20                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot, +0x10 MT draws,
+                                  # +0x14 parent-data entries
 DUMMY_MON_SIZE = 0x10             # what the copied AllocMonZeroed returns; never written
 # Base data the dry runs need (gender ratio, types), cached: the game reads it
 # from the cartridge on every GetMonBaseStat call, which made a search take
 # seconds on a real DS. Entries: (0x80000000 | species << 8 | field, value).
 CACHE_ENTRIES = 64
+MT_SNAPSHOT_SIZE = 4 * (MT_WORDS + 1)   # the Mersenne Twister's state and index, saved during a daycare search
 
 
 def lcg_jump(steps: int) -> tuple[int, int]:
@@ -195,6 +241,8 @@ class Layout:
     vars: int
     dummy: int
     cache: int
+    mt_snapshot: int
+    box_cache: int
     end: int
 
 
@@ -210,7 +258,9 @@ def _layout(table_bytes: int) -> Layout:
     vars_ = table + table_bytes
     dummy = vars_ + VARS_SIZE
     cache = dummy + DUMMY_MON_SIZE
-    return Layout(copies, table, vars_, dummy, cache, cache + 8 * CACHE_ENTRIES)
+    mt_snapshot = cache + 8 * CACHE_ENTRIES
+    box_cache = mt_snapshot + MT_SNAPSHOT_SIZE
+    return Layout(copies, table, vars_, dummy, cache, mt_snapshot, box_cache, box_cache + 12 * BOX_CACHE_ENTRIES)
 
 
 @dataclass(frozen=True)
@@ -225,9 +275,19 @@ class WildHook:
     payload: bytes            # the autoload block for BLOCK_START
 
 
-def _function(arm9: bytes, overlay6: bytes, start: int, end: int) -> bytes:
-    if OVERLAY_6_RAM <= start < OVERLAY_6_RAM + len(overlay6):
-        return overlay6[start - OVERLAY_6_RAM:end - OVERLAY_6_RAM]
+def _module(overlays: dict[int, bytes], address: int) -> int | None:
+    """The overlay that holds `address`, or None for ARM9."""
+    for overlay, ram in OVERLAYS.items():
+        if ram <= address < ram + len(overlays[overlay]):
+            return overlay
+    return None
+
+
+def _function(arm9: bytes, overlays: dict[int, bytes], start: int, end: int) -> bytes:
+    overlay = _module(overlays, start)
+    if overlay is not None:
+        ram = OVERLAYS[overlay]
+        return overlays[overlay][start - ram:end - ram]
     return arm9[start - 0x02000000:end - 0x02000000]
 
 
@@ -252,19 +312,201 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
         t.emit_halfword(0x980B)                     # ldr r0,[sp,#0x2c]: r3
         t.emit_halfword(0x2800)                     # cmp r0,#0
         t.emit_b_cond("ne", f"tail_{e.name}")
+    elif e.skip == "manaphy":
+        t.emit_halfword(0x9809)                     # ldr r0,[sp,#0x24]: r1, the species
+        t.emit_ldr_literal(1, "lit_manaphy")
+        t.emit_halfword(0x4288)                     # cmp r0,r1
+        t.emit_b_cond("eq", f"tail_{e.name}")
     t.emit_ldr_literal(0, f"lit_copy_{e.name}")
     t.emit_halfword(0x9006)                         # str r0,[sp,#0x18]
     t.emit_ldr_literal(0, f"lit_tail_{e.name}")
     t.emit_halfword(0x9007)                         # str r0,[sp,#0x1c]
-    t.emit_b("search")
+    t.emit_b(e.search)
     t.label(f"tail_{e.name}")                       # the game's own entry, from here on untouched
     t.emit_halfword(0xB008)                         # add sp,#0x20
     t.emit_halfword(0xBC0F | (1 << e.ret_reg))      # pop {r0-r3, ret_reg}: ret_reg = return into the entry
-    t.data += e.prologue[2:6]                       # the two replaced instructions
+    t.data += e.prologue[e.hook_offset:]            # the two replaced instructions
     t.emit_halfword(0x4700 | (e.ret_reg << 3))      # bx ret_reg
 
 
-def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
+def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
+    """The daycare egg's search, over the Mersenne Twister (MT).
+
+    The egg's personality is one MT draw (or, with an Everstone, draws until the
+    nature matches). Candidates are taken back to back: each dry run of the
+    copied `ov05_021EC944` starts where the previous one stopped, so every
+    candidate is a different personality, and a counting stand-in for MTRandom
+    tracks the draws. Each result goes through the game's own Masuda step and
+    shiny check against the player's trainer ID. On a shiny, the MT is restored
+    from its snapshot and drawn up to that candidate; otherwise it stays where
+    the search ended, a later state the game reaches anyway, so the next egg
+    never searches the same draws again.
+
+    With an Everstone the game also makes one LCRNG roll inside the dry run
+    (`ov05_021EC8A8`: the Everstone passes the nature half the time). The LCRNG
+    is saved first and put back before every dry run and before handing over,
+    so each candidate sees the roll the real run will make and the LCRNG ends
+    untouched.
+
+    Frame as in `_emit_entry`; [0x0] Masuda countdown, [0x4] LCRNG, [0x10] trainer ID, [0x14] Masuda flag.
+    """
+    t.label("search_mt")
+    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_halfword(0x6808)                 # ldr r0,[r1]
+    t.emit_halfword(0x9001)                 # str r0,[sp,#4]: the LCRNG, kept
+    t.emit_bl(SAVE_GET)
+    t.emit_bl(SAVE_PROFILE_GET)
+    t.emit_bl(PROFILE_TRAINER_ID)
+    t.emit_halfword(0x9004)                 # str r0,[sp,#0x10]: the player's trainer ID
+    t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: the daycare
+    t.emit_bl(MASUDA_CHECK)
+    t.emit_halfword(0x9005)                 # str r0,[sp,#0x14]
+    t.emit_ldr_literal(0, "lit_mt_state")
+    t.emit_ldr_literal(1, "lit_mt_snapshot")
+    t.emit_bl("mt_copy")                    # snapshot the MT
+    t.emit_ldr_literal(0, "lit_mt_index")
+    t.emit_halfword(0x6800)                 # ldr r0,[r0]
+    t.emit_ldr_literal(1, "lit_mt_snapshot_index")
+    t.emit_halfword(0x6008)                 # str r0,[r1]
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x2000)                 # movs r0,#0
+    t.emit_halfword(0x6108)                 # str r0,[r1,#0x10]: draws so far
+    t.emit_halfword(0x6148)                 # str r0,[r1,#0x14]: no parent data read yet
+    t.emit_ldr_literal(6, "lit_mt_attempts")
+    t.label("mt_loop")
+    t.emit_halfword(0x9801)                 # ldr r0,[sp,#4]
+    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_halfword(0x6008)                 # str r0,[r1]: every dry run sees the real run's LCRNG
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x690D)                 # ldr r5,[r1,#0x10]: where this candidate starts
+    t.emit_halfword(0x2000)                 # movs r0,#0
+    t.emit_halfword(0x6008)                 # str r0,[r1]: not recorded yet
+    t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: the daycare
+    t.emit_halfword(0x9C06)                 # ldr r4,[sp,#0x18]: the dry-run copy
+    t.emit_halfword(0x47A0)                 # blx r4
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x6808)                 # ldr r0,[r1]
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("eq", "mt_run")           # nothing recorded: hand over as is
+    t.emit_halfword(0x684F)                 # ldr r7,[r1,#4]: the personality
+    t.emit_halfword(0x9804)                 # ldr r0,[sp,#0x10]
+    t.emit_halfword(0x1C39)                 # adds r1,r7,#0
+    t.emit_bl(CALC_SHINY)
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("ne", "mt_found")
+    t.emit_halfword(0x9805)                 # ldr r0,[sp,#0x14]: Masuda?
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("eq", "mt_next")
+    t.emit_halfword(0x2004)                 # movs r0,#4: the game re-derives up to 4 times
+    t.emit_halfword(0x9000)                 # str r0,[sp]
+    t.label("mt_masuda")
+    t.emit_halfword(0x1C38)                 # adds r0,r7,#0
+    t.emit_bl(P_RANDOM)
+    t.emit_halfword(0x1C07)                 # adds r7,r0,#0
+    t.emit_halfword(0x9804)                 # ldr r0,[sp,#0x10]
+    t.emit_halfword(0x1C39)                 # adds r1,r7,#0
+    t.emit_bl(CALC_SHINY)
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("ne", "mt_found")
+    t.emit_halfword(0x9800)                 # ldr r0,[sp]
+    t.emit_halfword(0x3801)                 # subs r0,#1
+    t.emit_halfword(0x9000)                 # str r0,[sp]
+    t.emit_b_cond("ne", "mt_masuda")
+    t.label("mt_next")
+    t.emit_halfword(0x3E01)                 # subs r6,#1
+    t.emit_b_cond("ne", "mt_loop")
+    t.emit_b("mt_run")                      # none shiny: the MT stays where the search ended
+    t.label("mt_found")
+    t.emit_ldr_literal(0, "lit_mt_snapshot")
+    t.emit_ldr_literal(1, "lit_mt_state")
+    t.emit_bl("mt_copy")                    # restore the MT
+    t.emit_ldr_literal(0, "lit_mt_snapshot_index")
+    t.emit_halfword(0x6800)                 # ldr r0,[r0]
+    t.emit_ldr_literal(1, "lit_mt_index")
+    t.emit_halfword(0x6008)                 # str r0,[r1]
+    t.label("mt_burn")                      # draw up to the shiny candidate
+    t.emit_halfword(0x2D00)                 # cmp r5,#0
+    t.emit_b_cond("eq", "mt_run")
+    t.emit_bl(MT_RANDOM)
+    t.emit_halfword(0x3D01)                 # subs r5,#1
+    t.emit_b("mt_burn")
+    t.label("mt_run")
+    t.emit_halfword(0x9801)                 # ldr r0,[sp,#4]
+    t.emit_ldr_literal(1, "lit_rng")
+    t.emit_halfword(0x6008)                 # str r0,[r1]: the LCRNG as it was
+    t.emit_halfword(0x9807)                 # ldr r0,[sp,#0x1c]: this entry's tail
+    t.emit_halfword(0x4700)                 # bx r0
+    t.label("mt_copy")                      # copy 624 words from r0 to r1
+    t.emit_halfword(0xB570)                 # push {r4-r6,lr}
+    t.emit_halfword(0x2200 | (MT_WORDS // 4))   # movs r2,#156
+    t.label("mt_copy_loop")
+    t.emit_halfword(0xC878)                 # ldmia r0!,{r3-r6}
+    t.emit_halfword(0xC178)                 # stmia r1!,{r3-r6}
+    t.emit_halfword(0x3A01)                 # subs r2,#1
+    t.emit_b_cond("ne", "mt_copy_loop")
+    t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
+    t.label("stub_mt_counted")              # MTRandom in the dry run: the real draw, counted
+    t.emit_halfword(0xB500)                 # push {lr}
+    t.emit_bl(MT_RANDOM)
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x690A)                 # ldr r2,[r1,#0x10]
+    t.emit_halfword(0x3201)                 # adds r2,#1
+    t.emit_halfword(0x610A)                 # str r2,[r1,#0x10]
+    t.emit_halfword(0xBD00)                 # pop {pc}
+    # The parents' data, read through the game's own functions once per search:
+    # each read decrypts the Pokemon, and the parents don't change during a search.
+    t.label("stub_box_gender")              # GetBoxMonGender(mon)
+    t.emit_ldr_literal(3, "lit_get_box_gender")
+    t.emit_ldr_literal(1, "lit_gender_key")
+    t.emit_b("box_cached")
+    t.label("stub_box_data")                # GetBoxMonData(mon, field, NULL): numeric fields only here
+    t.emit_ldr_literal(3, "lit_get_box_data")
+    t.label("box_cached")
+    t.emit_halfword(0xB5F0)                 # push {r4-r7,lr}
+    t.emit_halfword(0x1C06)                 # adds r6,r0,#0
+    t.emit_halfword(0x1C0F)                 # adds r7,r1,#0
+    t.emit_ldr_literal(4, "lit_box_cache")
+    t.emit_ldr_literal(5, "lit_vars")
+    t.emit_halfword(0x696D)                 # ldr r5,[r5,#0x14]: entries so far
+    t.label("box_scan")
+    t.emit_halfword(0x2D00)                 # cmp r5,#0
+    t.emit_b_cond("eq", "box_miss")
+    t.emit_halfword(0x6820)                 # ldr r0,[r4]
+    t.emit_halfword(0x42B0)                 # cmp r0,r6
+    t.emit_b_cond("ne", "box_next")
+    t.emit_halfword(0x6860)                 # ldr r0,[r4,#4]
+    t.emit_halfword(0x42B8)                 # cmp r0,r7
+    t.emit_b_cond("ne", "box_next")
+    t.emit_halfword(0x68A0)                 # ldr r0,[r4,#8]
+    t.emit_halfword(0xBDF0)                 # pop {r4-r7,pc}
+    t.label("box_next")
+    t.emit_halfword(0x340C)                 # adds r4,#12
+    t.emit_halfword(0x3D01)                 # subs r5,#1
+    t.emit_b("box_scan")
+    t.label("box_miss")
+    t.emit_halfword(0x1C30)                 # adds r0,r6,#0
+    t.emit_halfword(0x1C39)                 # adds r1,r7,#0 (r2 untouched)
+    t.emit_halfword(0x4798)                 # blx r3: the game's own read
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x694A)                 # ldr r2,[r1,#0x14]
+    t.emit_halfword(0x2A00 | BOX_CACHE_ENTRIES)   # cmp r2,#BOX_CACHE_ENTRIES
+    t.emit_b_cond("hs", "box_done")
+    t.emit_halfword(0x6026)                 # str r6,[r4]
+    t.emit_halfword(0x6067)                 # str r7,[r4,#4]
+    t.emit_halfword(0x60A0)                 # str r0,[r4,#8]
+    t.emit_halfword(0x3201)                 # adds r2,#1
+    t.emit_halfword(0x614A)                 # str r2,[r1,#0x14]
+    t.label("box_done")
+    t.emit_halfword(0xBDF0)                 # pop {r4-r7,pc}
+    t.label("stub_record_egg_pid")          # Save_Daycare_SetEggPID(daycare, pid): record, store nothing
+    t.emit_ldr_literal(2, "lit_vars")
+    t.emit_halfword(0x6051)                 # str r1,[r2,#4]
+    t.emit_halfword(0x2001)                 # movs r0,#1
+    t.emit_halfword(0x6010)                 # str r0,[r2]
+    t.emit_halfword(0x4770)                 # bx lr
+
+
+def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildHook:
     attempts = attempts_for_odds(odds)
     if attempts < 2:
         raise ValueError("these odds need no search; leave the game unpatched")
@@ -472,6 +714,7 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     t.label("cache_hit")
     t.emit_halfword(0x6868)                 # ldr r0,[r5,#4]
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
+    _emit_daycare_search(t)
     t.label("stub_add_to_battle")           # ov06_0223D1BC: report success, add nothing
     t.emit_halfword(0x2001)
     t.label("stub_nothing")                 # ZeroMonData, Heap_Free, radar and honey-tree updates
@@ -495,6 +738,16 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
         ("lit_cache", layout.cache),
         ("lit_cache_end", layout.cache + 8 * CACHE_ENTRIES),
         ("lit_cache_bytes", 8 * CACHE_ENTRIES),
+        ("lit_manaphy", MANAPHY),
+        ("lit_mt_attempts", attempts),
+        ("lit_mt_state", MT_STATE),
+        ("lit_mt_index", MT_INDEX),
+        ("lit_mt_snapshot", layout.mt_snapshot),
+        ("lit_mt_snapshot_index", layout.mt_snapshot + 4 * MT_WORDS),
+        ("lit_box_cache", layout.box_cache),
+        ("lit_get_box_data", GET_BOX_MON_DATA | 1),
+        ("lit_get_box_gender", GET_BOX_MON_GENDER | 1),
+        ("lit_gender_key", 0xFFFF),
     ]
     for e in ENTRIES:
         literals.append((f"lit_copy_{e.name}", layout.copies[e.name] | 1))
@@ -514,7 +767,7 @@ def build_wild_hook(arm9: bytes, overlay6: bytes, odds: int) -> WildHook:
     copies = [(e.name, e.start, e.end, e.redirects) for e in ENTRIES]
     copies += [(name, start, end, redirects) for name, (start, end, redirects) in HELPERS.items()]
     for name, start, end, redirects in copies:
-        original = _function(arm9, overlay6, start, end)
+        original = _function(arm9, overlays, start, end)
         if len(original) != end - start:
             raise ValueError(f"{name}: not found")
         resolved = {old: target(new) for old, new in redirects.items()}
@@ -540,22 +793,29 @@ def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
     if hashlib.sha1(clean).hexdigest() != DIAMOND_EU_REV5_SHA1:
         raise ValueError("this patch is only for Pokemon - Diamond Version (Europe) (Rev 5)")
     rom = RomImage(clean)
-    overlay_file = rom.overlay_file_id(OVERLAY_6)
-    overlay6 = bytearray(rom.file_data(overlay_file))
+    files = {overlay: rom.overlay_file_id(overlay) for overlay in OVERLAYS}
+    for overlay, ram in OVERLAYS.items():
+        if rom.u32(rom.u32(0x50) + 32 * overlay + 4) != ram:
+            raise ValueError(f"overlay {overlay} does not load at {ram:#x}")
+    overlays = {overlay: bytearray(rom.file_data(file_id)) for overlay, file_id in files.items()}
     arm9 = rom.arm9
+    frozen = {overlay: bytes(data) for overlay, data in overlays.items()}
     for e in ENTRIES:
-        if _function(arm9, bytes(overlay6), e.start, e.start + len(e.prologue)) != e.prologue:
+        if _function(arm9, frozen, e.start, e.start + len(e.prologue)) != e.prologue:
             raise ValueError(f"the game does not have the expected {e.name} entry")
-    hook = build_wild_hook(arm9, bytes(overlay6), odds)
+    hook = build_wild_hook(arm9, frozen, odds)
     rom.add_arm9_autoload(BLOCK_START, hook.payload)   # code before the autoload data keeps its place
     arm9_offset = rom.u32(0x20)
     for e in ENTRIES:
-        site = e.start + 2
+        site = e.start + e.hook_offset
         bl = encode_thumb_bl(site, BLOCK_START + hook.entry_offsets[e.name])
-        if OVERLAY_6_RAM <= e.start < OVERLAY_6_RAM + len(overlay6):
-            overlay6[site - OVERLAY_6_RAM:site - OVERLAY_6_RAM + 4] = bl
+        overlay = _module(frozen, e.start)
+        if overlay is not None:
+            at = site - OVERLAYS[overlay]
+            overlays[overlay][at:at + 4] = bl
         else:
             at = arm9_offset + site - 0x02000000
             rom.data[at:at + 4] = bl
-    rom.write_file(overlay_file, bytes(overlay6))
+    for overlay, data in overlays.items():
+        rom.write_file(files[overlay], bytes(data))
     return rom.finalize(), hook

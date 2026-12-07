@@ -2,8 +2,8 @@
 """Build a Diamond test ROM with the KiraPatch-style wild hook.
 
 Every wild Pokemon goes through the hook (grass, surfing, fishing, swarms, the
-Poke Radar, honey trees, scripted battles and legendaries; radar shiny patches
-stay the game's own). It dry-runs
+Poke Radar, honey trees, scripted battles and legendaries, starters and gifts,
+daycare and gift eggs; radar shiny patches and the Manaphy egg stay the game's own). It dry-runs
 candidate RNG states with copies of the game's own code, commits one whose
 Pokemon is shiny if it finds one, and lets the game's untouched function make
 the Pokemon from there. See src/kirapatch_ds/diamond_wild.py.
