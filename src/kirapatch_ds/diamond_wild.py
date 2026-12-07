@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .patcher import ThumbPatchBuilder, encode_thumb_bl
 from .rom_layout import RomImage
@@ -184,6 +184,129 @@ HELPERS = {
     "egg_parent": (EGG_PARENT, EGG_PID, {GET_BOX_MON_DATA: "stub_box_data", GET_BOX_MON_GENDER: "stub_box_gender"}),
 }
 
+
+@dataclass(frozen=True)
+class Game:
+    """One exact dump. Addresses above are Diamond's; another revision differs only
+    where `moved` says, each range checked against its own bytes (symbol_map.py)."""
+    key: str
+    name: str
+    sha1: str
+    moved: tuple[tuple[int, int, int], ...] = ()   # (start, end, shift) of code that sits elsewhere
+    mt_index: int = MT_INDEX
+    addresses: dict = field(default_factory=dict)  # Diamond address -> this game's (tools/map_game.py)
+    overlays: dict = field(default_factory=lambda: dict(OVERLAYS))   # overlay -> load address
+
+    def at(self, address: int) -> int:
+        """Where Diamond's `address` is in this game."""
+        if address in self.addresses:
+            return self.addresses[address]
+        if address == MT_INDEX:
+            return self.mt_index
+        for start, end, shift in self.moved:
+            if start <= address < end:
+                return address + shift
+        return address
+
+
+DIAMOND_EU_REV5 = Game("diamond", "Pokemon - Diamond Version (Europe) (Rev 5)", DIAMOND_EU_REV5_SHA1)
+# Pearl's overlay 6 wild code sits 12 bytes later (from at least 0x0223C854 to past
+# 0x0223D21C); the Mersenne Twister's index sits 8 bytes later. Everything else the
+# hook uses (38 ARM9 functions, overlay 5, the RNG state, the MT state, the save) is
+# at the same address, matched function by function.
+PEARL_EU_REV5 = Game("pearl", "Pokemon - Pearl Version (Europe) (Rev 5)", "b5652db288c75417de159d93d297689c885dbbd1",
+                     moved=((0x0223C854, 0x0223D21C, 0xC),), mt_index=0x02105BB0)
+# Platinum's code is rearranged: every address the hook uses comes from tools/map_game.py
+# (same instructions as Diamond's, or the calls and pointers of such a match, or an anchor
+# found by its call pattern and the decompilation). Regenerate with `python tools/map_game.py platinum`.
+PLATINUM_EU_ADDRESSES = {
+    0x0200aa50: 0x0200b32c,
+    0x02016998: 0x02018144,
+    0x020169d8: 0x02018184,
+    0x02016a18: 0x020181c4,
+    0x0201b9ec: 0x0201d2e8,
+    0x0201ba10: 0x0201d30c,
+    0x0201ba1c: 0x0201d318,
+    0x0201ba60: 0x0201d35c,
+    0x02020c2c: 0x02022974,
+    0x02021a20: 0x020237bc,
+    0x020225f8: 0x020245a4,
+    0x020238f4: 0x02025e38,
+    0x020239a0: 0x02025f04,
+    0x020239bc: 0x02025f20,
+    0x02023c48: 0x020261ec,
+    0x02023cb8: 0x02026270,
+    0x02023cc8: 0x02026280,
+    0x0202c144: 0x0202f180,
+    0x0204a048: 0x020548b0,
+    0x0204a0c8: 0x02054930,
+    0x0205dd40: 0x02069434,
+    0x0205e080: 0x02069774,
+    0x0205e480: 0x02069b74,
+    0x02066978: 0x02073c2c,
+    0x020669c0: 0x02073c74,
+    0x02066acc: 0x02073d80,
+    0x02066b64: 0x02073e18,
+    0x02066d90: 0x02074044,
+    0x02066dd4: 0x02074088,
+    0x02066e74: 0x02074128,
+    0x02066ea4: 0x02074158,
+    0x020671bc: 0x02074470,
+    0x020672bc: 0x02074570,
+    0x02067830: 0x02074b30,
+    0x02068678: 0x020759f0,
+    0x02068884: 0x02075bfc,
+    0x020689e8: 0x02075d74,
+    0x02068aac: 0x02075e38,
+    0x0206a014: 0x02077e64,
+    0x0206b900: 0x0207a048,
+    0x0206b9b0: 0x0207a0fc,
+    0x0206bb1c: 0x0207a268,
+    0x0208089c: 0x0209304c,
+    0x020d17a0: 0x020c81e4,
+    0x020d180c: 0x020c81d4,
+    0x020d18fc: 0x020c80c8,
+    0x020d1944: 0x020c8080,
+    0x020d1c94: 0x020c7da0,
+    0x02105ba8: 0x02100834,
+    0x021c4d48: 0x021bfb14,
+    0x021c4d4c: 0x021bfb18,
+    0x021ec8a8: 0x021e6684,
+    0x021ec944: 0x021e6720,
+    0x021ec99c: 0x021e6778,
+    0x021ecf14: 0x021e6cf0,
+    0x021ed00c: 0x021e6de8,
+    0x021f51d0: 0x021effe4,
+    0x021f522c: 0x021f0040,
+    0x0223c854: 0x02241bac,
+    0x0223c968: 0x02241cc0,
+    0x0223ca6c: 0x02241dc4,
+    0x0223cbd4: 0x02241f2c,
+    0x0223cc24: 0x02241f7c,
+    0x0223ccdc: 0x02242034,
+    0x0223cd7c: 0x022420d4,
+    0x0223cdb8: 0x02242110,
+    0x0223ce44: 0x0224219c,
+    0x0223ced4: 0x0224222c,
+    0x0223cf14: 0x0224226c,
+    0x0223d1bc: 0x02242514,
+}
+PLATINUM_EU = Game("platinum", "Pokemon - Platinum Version (Europe)", "8d15cd443d4e83e20493c79d3f9dc408c4f51ae0",
+                   mt_index=PLATINUM_EU_ADDRESSES[MT_INDEX], addresses=PLATINUM_EU_ADDRESSES,
+                   overlays={OVERLAY_5: 0x021D0D80, OVERLAY_6: 0x0223E140})
+GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU)}
+GAMES_BY_KEY = {g.key: g for g in GAMES.values()}
+
+
+def entries_for(game: Game) -> tuple[Entry, ...]:
+    return tuple(replace(e, start=game.at(e.start), end=game.at(e.end),
+                         redirects={game.at(k): v for k, v in e.redirects.items()}) for e in ENTRIES)
+
+
+def helpers_for(game: Game) -> dict:
+    return {n: (game.at(s), game.at(e), {game.at(k): v for k, v in r.items()}) for n, (s, e, r) in HELPERS.items()}
+
+
 CODE_SIZE = 0x600                 # hook code and literals; the copies follow
 VARS_SIZE = 0x20                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot, +0x10 MT draws,
                                   # +0x14 parent-data entries
@@ -246,10 +369,11 @@ class Layout:
     end: int
 
 
-def _layout(table_bytes: int) -> Layout:
+def _layout(table_bytes: int, game: Game) -> Layout:
     address = BLOCK_START + CODE_SIZE
     copies = {}
-    for name, start, end in [(e.name, e.start, e.end) for e in ENTRIES] + [(n, s, e) for n, (s, e, _) in HELPERS.items()]:
+    for name, start, end in ([(e.name, e.start, e.end) for e in entries_for(game)]
+                             + [(n, s, e) for n, (s, e, _) in helpers_for(game).items()]):
         address += (start - address) % 4                  # same position modulo 4 as the original
         copies[name] = address
         address += end - start
@@ -275,18 +399,18 @@ class WildHook:
     payload: bytes            # the autoload block for BLOCK_START
 
 
-def _module(overlays: dict[int, bytes], address: int) -> int | None:
+def _module(overlays: dict[int, bytes], address: int, rams: dict | None = None) -> int | None:
     """The overlay that holds `address`, or None for ARM9."""
-    for overlay, ram in OVERLAYS.items():
+    for overlay, ram in (rams or OVERLAYS).items():
         if ram <= address < ram + len(overlays[overlay]):
             return overlay
     return None
 
 
-def _function(arm9: bytes, overlays: dict[int, bytes], start: int, end: int) -> bytes:
-    overlay = _module(overlays, start)
+def _function(arm9: bytes, overlays: dict[int, bytes], start: int, end: int, rams: dict | None = None) -> bytes:
+    overlay = _module(overlays, start, rams)
     if overlay is not None:
-        ram = OVERLAYS[overlay]
+        ram = (rams or OVERLAYS)[overlay]
         return overlays[overlay][start - ram:end - ram]
     return arm9[start - 0x02000000:end - 0x02000000]
 
@@ -391,7 +515,7 @@ class _ArmBlock:
             self.t.emit_word(word)
 
 
-def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int) -> None:
+def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RNG_STATE) -> None:
     """Stand-ins for the dry runs' two hot spots; same results, verified on the harness.
 
     fast_nature: GetNatureFromPersonality(pid) = pid % 25.
@@ -413,7 +537,7 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int) -> None:
     a = _ArmBlock(t, "fast_create_with_nature")
     a.op(arm_push(0x41F0))                   # push {r4-r8,lr}
     a.op(arm_ldr(4, 13, 24))                 # r4 = nature (stack argument)
-    a.ldr_literal(5, RNG_STATE)
+    a.ldr_literal(5, rng_state)
     a.op(arm_ldr(6, 5))                      # r6 = RNG state
     a.ldr_literal(7, LCG_MUL)
     a.ldr_literal(8, LCG_ADD)
@@ -441,7 +565,7 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int) -> None:
     a.finish()
 
 
-def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
+def _emit_daycare_search(t: ThumbPatchBuilder, at=lambda a: a) -> None:
     """The daycare egg's search, over the Mersenne Twister (MT).
 
     The egg's personality is one MT draw (or, with an Everstone, draws until the
@@ -466,12 +590,12 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_ldr_literal(1, "mtlit_rng")
     t.emit_halfword(0x6808)                 # ldr r0,[r1]
     t.emit_halfword(0x9001)                 # str r0,[sp,#4]: the LCRNG, kept
-    t.emit_bl(SAVE_GET)
-    t.emit_bl(SAVE_PROFILE_GET)
-    t.emit_bl(PROFILE_TRAINER_ID)
+    t.emit_bl(at(SAVE_GET))
+    t.emit_bl(at(SAVE_PROFILE_GET))
+    t.emit_bl(at(PROFILE_TRAINER_ID))
     t.emit_halfword(0x9004)                 # str r0,[sp,#0x10]: the player's trainer ID
     t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: the daycare
-    t.emit_bl(MASUDA_CHECK)
+    t.emit_bl(at(MASUDA_CHECK))
     t.emit_halfword(0x9005)                 # str r0,[sp,#0x14]
     t.emit_ldr_literal(0, "mtlit_mt_state")
     t.emit_ldr_literal(1, "mtlit_mt_snapshot")
@@ -503,7 +627,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0x684F)                 # ldr r7,[r1,#4]: the personality
     t.emit_halfword(0x9804)                 # ldr r0,[sp,#0x10]
     t.emit_halfword(0x1C39)                 # adds r1,r7,#0
-    t.emit_bl(CALC_SHINY)
+    t.emit_bl(at(CALC_SHINY))
     t.emit_halfword(0x2800)                 # cmp r0,#0
     t.emit_b_cond("ne", "mt_found")
     t.emit_halfword(0x9805)                 # ldr r0,[sp,#0x14]: Masuda?
@@ -513,11 +637,11 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0x9000)                 # str r0,[sp]
     t.label("mt_masuda")
     t.emit_halfword(0x1C38)                 # adds r0,r7,#0
-    t.emit_bl(P_RANDOM)
+    t.emit_bl(at(P_RANDOM))
     t.emit_halfword(0x1C07)                 # adds r7,r0,#0
     t.emit_halfword(0x9804)                 # ldr r0,[sp,#0x10]
     t.emit_halfword(0x1C39)                 # adds r1,r7,#0
-    t.emit_bl(CALC_SHINY)
+    t.emit_bl(at(CALC_SHINY))
     t.emit_halfword(0x2800)                 # cmp r0,#0
     t.emit_b_cond("ne", "mt_found")
     t.emit_halfword(0x9800)                 # ldr r0,[sp]
@@ -539,7 +663,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.label("mt_burn")                      # draw up to the shiny candidate
     t.emit_halfword(0x2D00)                 # cmp r5,#0
     t.emit_b_cond("eq", "mt_run")
-    t.emit_bl(MT_RANDOM)
+    t.emit_bl(at(MT_RANDOM))
     t.emit_halfword(0x3D01)                 # subs r5,#1
     t.emit_b("mt_burn")
     t.label("mt_run")
@@ -559,7 +683,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
     t.label("stub_mt_counted")              # MTRandom in the dry run: the real draw, counted
     t.emit_halfword(0xB500)                 # push {lr}
-    t.emit_bl(MT_RANDOM)
+    t.emit_bl(at(MT_RANDOM))
     t.emit_ldr_literal(1, "mtlit_vars")
     t.emit_halfword(0x690A)                 # ldr r2,[r1,#0x10]
     t.emit_halfword(0x3201)                 # adds r2,#1
@@ -618,7 +742,7 @@ def _emit_daycare_search(t: ThumbPatchBuilder) -> None:
     t.emit_halfword(0x4770)                 # bx lr
 
 
-def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildHook:
+def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Game = DIAMOND_EU_REV5) -> WildHook:
     attempts = attempts_for_odds(odds)
     if attempts < 2:
         raise ValueError("these odds need no search; leave the game unpatched")
@@ -627,11 +751,13 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     bits = span.bit_length() - 1
     if (1 << bits) != span or bits > 32:
         raise ValueError("span must be a power of two")
-    layout = _layout(8 * bits)
+    layout = _layout(8 * bits, game)
+    entries, helpers = entries_for(game), helpers_for(game)
+    A = game.at
 
     t = ThumbPatchBuilder()
     rng = "lit_rng"
-    for e in ENTRIES:
+    for e in entries:
         _emit_entry(t, e)
 
     # ---- the shared search.
@@ -757,9 +883,9 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     t.emit_halfword(0x9802)                 # ldr r0,[sp,#8]: has a fixed personality?
     t.emit_halfword(0x2800)                 # cmp r0,#0
     t.emit_b_cond("ne", "rolled_fixed")
-    t.emit_bl(LC_RANDOM)                    # personality = LCRandom() | LCRandom() << 16 (low half first)
+    t.emit_bl(A(LC_RANDOM))                    # personality = LCRandom() | LCRandom() << 16 (low half first)
     t.emit_halfword(0x1C04)                 # adds r4,r0,#0
-    t.emit_bl(LC_RANDOM)
+    t.emit_bl(A(LC_RANDOM))
     t.emit_halfword(0x0400)                 # lsls r0,r0,#16
     t.emit_halfword(0x4320)                 # orrs r0,r4
     t.emit_b("rolled_record")
@@ -774,7 +900,7 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     t.label("stub_stamp_trainer")           # sub_0206A014(mon, profile, ...): record the player's trainer ID
     t.emit_halfword(0xB500)                 # push {lr}
     t.emit_halfword(0x1C08)                 # adds r0,r1,#0
-    t.emit_bl(PROFILE_TRAINER_ID)
+    t.emit_bl(A(PROFILE_TRAINER_ID))
     t.emit_ldr_literal(1, "lit_vars")
     t.emit_halfword(0x6088)                 # str r0,[r1,#8]
     t.emit_halfword(0xBD00)                 # pop {pc}
@@ -808,7 +934,7 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
     t.emit_halfword(0x3508)                 # adds r5,#8
     t.emit_halfword(0x42B5)                 # cmp r5,r6
     t.emit_b_cond("lo", "cache_scan")
-    t.emit_bl(GET_MON_BASE_STAT)            # miss: the game's own lookup (r0, r1 unchanged)
+    t.emit_bl(A(GET_MON_BASE_STAT))            # miss: the game's own lookup (r0, r1 unchanged)
     t.emit_ldr_literal(5, "lit_vars")
     t.emit_halfword(0x68EE)                 # ldr r6,[r5,#0xc]: offset of the slot to fill
     t.emit_ldr_literal(2, "lit_cache")
@@ -833,7 +959,7 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
 
     t.align(4)
     literals = [
-        ("lit_rng", RNG_STATE),
+        ("lit_rng", A(RNG_STATE)),
         ("lit_golden", 0x9E3779B1),
         ("lit_table", layout.table),
         ("lit_attempts", attempts - 1),
@@ -851,16 +977,16 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
         ("lit_cache_bytes", 8 * CACHE_ENTRIES),
         ("lit_manaphy", MANAPHY),
         ("lit_mt_attempts", attempts),
-        ("lit_mt_state", MT_STATE),
-        ("lit_mt_index", MT_INDEX),
+        ("lit_mt_state", A(MT_STATE)),
+        ("lit_mt_index", game.mt_index),
         ("lit_mt_snapshot", layout.mt_snapshot),
         ("lit_mt_snapshot_index", layout.mt_snapshot + 4 * MT_WORDS),
         ("lit_box_cache", layout.box_cache),
-        ("lit_get_box_data", GET_BOX_MON_DATA | 1),
-        ("lit_get_box_gender", GET_BOX_MON_GENDER | 1),
+        ("lit_get_box_data", A(GET_BOX_MON_DATA) | 1),
+        ("lit_get_box_gender", A(GET_BOX_MON_GENDER) | 1),
         ("lit_gender_key", 0xFFFF),
     ]
-    for e in ENTRIES:
+    for e in entries:
         literals.append((f"lit_copy_{e.name}", layout.copies[e.name] | 1))
         literals.append((f"lit_tail_{e.name}", BLOCK_START + t.labels[f"tail_{e.name}"] | 1))
     for label, value in literals:
@@ -868,12 +994,12 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
         t.emit_word(value)
     # The daycare search and the fast loops follow, with their own literals
     # (Thumb literal loads reach only about 1 KB forward).
-    _emit_daycare_search(t)
+    _emit_daycare_search(t, A)
     t.align(4)
     for label, value in literals:
         t.label("mt" + label)
         t.emit_word(value)
-    _emit_fast_math(t, layout.vars)
+    _emit_fast_math(t, layout.vars, A(RNG_STATE))
     code = t.build(BLOCK_START)
     if len(code) > CODE_SIZE:
         raise ValueError("hook code overlaps the copied functions")
@@ -883,10 +1009,10 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
 
     payload = bytearray(layout.end - BLOCK_START)
     payload[:len(code)] = code
-    copies = [(e.name, e.start, e.end, e.redirects) for e in ENTRIES]
-    copies += [(name, start, end, redirects) for name, (start, end, redirects) in HELPERS.items()]
+    copies = [(e.name, e.start, e.end, e.redirects) for e in entries]
+    copies += [(name, start, end, redirects) for name, (start, end, redirects) in helpers.items()]
     for name, start, end, redirects in copies:
-        original = _function(arm9, overlays, start, end)
+        original = _function(arm9, overlays, start, end, game.overlays)
         if len(original) != end - start:
             raise ValueError(f"{name}: not found")
         resolved = {old: target(new) for old, new in redirects.items()}
@@ -903,34 +1029,36 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int) -> WildH
         payload[offset:offset + 8] = mul.to_bytes(4, "little") + add.to_bytes(4, "little")
     if layout.end > BLOCK_END:
         raise ValueError("the hook does not fit in the free block")
-    entry_offsets = {e.name: t.labels[f"entry_{e.name}"] for e in ENTRIES}
+    entry_offsets = {e.name: t.labels[f"entry_{e.name}"] for e in entries}
     return WildHook(odds, attempts, window, stride, span, layout, entry_offsets, bytes(payload))
 
 
-def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
-    """Pokemon - Diamond Version (Europe) (Rev 5) with the wild hook at the given odds."""
-    if hashlib.sha1(clean).hexdigest() != DIAMOND_EU_REV5_SHA1:
-        raise ValueError("this patch is only for Pokemon - Diamond Version (Europe) (Rev 5)")
+def patch_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
+    """A supported dump (see GAMES) with the hook at the given odds."""
+    game = GAMES.get(hashlib.sha1(clean).hexdigest())
+    if game is None:
+        raise ValueError("this dump is not one KiraPatch DS has been checked against")
     rom = RomImage(clean)
-    files = {overlay: rom.overlay_file_id(overlay) for overlay in OVERLAYS}
-    for overlay, ram in OVERLAYS.items():
+    files = {overlay: rom.overlay_file_id(overlay) for overlay in game.overlays}
+    for overlay, ram in game.overlays.items():
         if rom.u32(rom.u32(0x50) + 32 * overlay + 4) != ram:
             raise ValueError(f"overlay {overlay} does not load at {ram:#x}")
     overlays = {overlay: bytearray(rom.file_data(file_id)) for overlay, file_id in files.items()}
     arm9 = rom.arm9
     frozen = {overlay: bytes(data) for overlay, data in overlays.items()}
-    for e in ENTRIES:
-        if _function(arm9, frozen, e.start, e.start + len(e.prologue)) != e.prologue:
-            raise ValueError(f"the game does not have the expected {e.name} entry")
-    hook = build_wild_hook(arm9, frozen, odds)
+    entries = entries_for(game)
+    for e in entries:
+        if _function(arm9, frozen, e.start, e.start + len(e.prologue), game.overlays) != e.prologue:
+            raise ValueError(f"{game.name} does not have the expected {e.name} entry")
+    hook = build_wild_hook(arm9, frozen, odds, game)
     rom.add_arm9_autoload(BLOCK_START, hook.payload)   # code before the autoload data keeps its place
     arm9_offset = rom.u32(0x20)
-    for e in ENTRIES:
+    for e in entries:
         site = e.start + e.hook_offset
         bl = encode_thumb_bl(site, BLOCK_START + hook.entry_offsets[e.name])
-        overlay = _module(frozen, e.start)
+        overlay = _module(frozen, e.start, game.overlays)
         if overlay is not None:
-            at = site - OVERLAYS[overlay]
+            at = site - game.overlays[overlay]
             overlays[overlay][at:at + 4] = bl
         else:
             at = arm9_offset + site - 0x02000000
@@ -938,3 +1066,8 @@ def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
     for overlay, data in overlays.items():
         rom.write_file(files[overlay], bytes(data))
     return rom.finalize(), hook
+
+
+def patch_diamond_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
+    """Kept for the tools; any supported dump works (see patch_wild)."""
+    return patch_wild(clean, odds)

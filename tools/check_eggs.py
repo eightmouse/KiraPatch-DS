@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ds_cpu import POKEMON_SIZE, DsCpu, decode_pokemon, find_rom  # noqa: E402
+from ds_cpu import POKEMON_SIZE, SYMBOLS, DsCpu, decode_pokemon, find_rom  # noqa: E402
 from kirapatch_ds import diamond_wild as dw  # noqa: E402
 
 TID, SID = 12345, 54321
@@ -47,6 +47,7 @@ DAYCARE_MON = 0xEC
 EGG_PID_OFFSET = 0x1D8
 BOX_SIZE = 0x88
 EVERSTONE, HELD_ITEM, LANGUAGE = 229, 6, 12
+GAME, SYM, G = None, None, (lambda a: a)   # set from --game
 
 
 def is_shiny(pid: int) -> bool:
@@ -91,12 +92,12 @@ class MT:
 
 
 def read_mt(cpu: DsCpu) -> MT:
-    return MT(list(struct.unpack(f"<{dw.MT_WORDS}I", cpu.read(dw.MT_STATE, 4 * dw.MT_WORDS))), cpu.read_u32(dw.MT_INDEX))
+    return MT(list(struct.unpack(f"<{dw.MT_WORDS}I", cpu.read(G(dw.MT_STATE), 4 * dw.MT_WORDS))), cpu.read_u32(GAME.mt_index))
 
 
 def write_mt(cpu: DsCpu, mt: MT) -> None:
-    cpu.write(dw.MT_STATE, struct.pack(f"<{dw.MT_WORDS}I", *mt.state))
-    cpu.write_u32(dw.MT_INDEX, mt.index)
+    cpu.write(G(dw.MT_STATE), struct.pack(f"<{dw.MT_WORDS}I", *mt.state))
+    cpu.write_u32(GAME.mt_index, mt.index)
 
 
 class Save:
@@ -104,23 +105,23 @@ class Save:
         self.cpu, self.calls = cpu, {}
         self.save, self.profile = cpu.alloc(0x10), cpu.alloc(0x40)
         cpu.write_u32(self.profile + 0x10, OT_ID)
-        cpu.hle(dw.SAVE_GET, lambda: self.save)
-        cpu.hle(dw.SAVE_PROFILE_GET, lambda: self.profile)
+        cpu.hle(G(dw.SAVE_GET), lambda: self.save)
+        cpu.hle(G(dw.SAVE_PROFILE_GET), lambda: self.profile)
         # The egg's trainer stamp copies the player's name, which needs a real profile: stood in
         # (the hook records PlayerProfile_GetTrainerID itself).
-        cpu.hle(dw.STAMP_EGG_TRAINER, lambda: self.calls.__setitem__("stamp", self.calls.get("stamp", 0) + 1))
+        cpu.hle(G(dw.STAMP_EGG_TRAINER), lambda: self.calls.__setitem__("stamp", self.calls.get("stamp", 0) + 1))
 
     def daycare(self, parents: list[tuple[int, int, int, bool, int]]) -> int:
         """A daycare with two parents: (species, pid, language, holds Everstone, level)."""
         cpu = self.cpu
         daycare = cpu.alloc(DAYCARE_SIZE)
-        cpu.call(DAYCARE_INIT, daycare)
+        cpu.call(G(DAYCARE_INIT), daycare)
         value = cpu.alloc(4)
         for i, (species, pid, language, everstone, level) in enumerate(parents):
             mon = cpu.make_mon(species, level, pid, tid=TID, sid=SID)
             for field_, data in ((LANGUAGE, language), (HELD_ITEM, EVERSTONE if everstone else 0)):
                 cpu.write_u32(value, data)
-                cpu.call(dw.SET_MON_DATA, mon, field_, value)
+                cpu.call(G(dw.SET_MON_DATA), mon, field_, value)
             cpu.write(daycare + DAYCARE_MON * i, cpu.read(mon, BOX_SIZE))
         return daycare
 
@@ -131,7 +132,7 @@ def gift_egg(cpu: DsCpu, save: Save, species: int, seed: int, watch: dict | None
         save.calls.clear()
         mon = cpu.alloc(POKEMON_SIZE)
         cpu.rng = seed
-        cpu.call(dw.SET_EGG_STATS, mon, species, 1, save.profile, 3, 0x10, watch=watch or {})
+        cpu.call(G(dw.SET_EGG_STATS), mon, species, 1, save.profile, 3, 0x10, watch=watch or {})
         return decode_pokemon(cpu.read(mon, POKEMON_SIZE)), cpu.rng, dict(save.calls)
     finally:
         cpu.heap_release(mark)
@@ -142,7 +143,7 @@ def daycare_egg(cpu: DsCpu, daycare: int, mt: MT, lcrng: int, watch: dict | None
     write_mt(cpu, mt)
     cpu.rng = lcrng
     cpu.write_u32(daycare + EGG_PID_OFFSET, 0)
-    cpu.call(dw.EGG_PID, daycare, watch=watch or {})
+    cpu.call(G(dw.EGG_PID), daycare, watch=watch or {})
     return cpu.read_u32(daycare + EGG_PID_OFFSET), read_mt(cpu), cpu.rng
 
 
@@ -159,11 +160,16 @@ def main() -> int:
     parser.add_argument("--odds", type=int, default=16)
     parser.add_argument("--count", type=int, default=40)
     parser.add_argument("--seed", type=int, default=3)
+    parser.add_argument("--game", choices=sorted(dw.GAMES_BY_KEY), default="diamond")
     args = parser.parse_args()
+    global GAME, SYM, G
+    GAME, SYM = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
+    G = GAME.at
+    print(GAME.name)
 
-    rom, hook = dw.patch_diamond_wild(find_rom().read_bytes(), args.odds)
+    rom, hook = dw.patch_diamond_wild(find_rom(SYM).read_bytes(), args.odds)
     print(f"odds 1/{args.odds}: {hook.attempts} attempts")
-    pc, vc = DsCpu(rom, patched=True), DsCpu()
+    pc, vc = DsCpu(rom, SYM, patched=True), DsCpu(None, SYM)
     ps, vs = Save(pc), Save(vc)
     rng = random.Random(args.seed)
     failures = 0
@@ -175,10 +181,10 @@ def main() -> int:
         print(f"  FAIL {name} from {start:#010x}: {'; '.join(problems)}")
 
     # The Python MT must follow the game's own MTRandom draw for draw.
-    vc.call(SET_MT_SEED, 0x12345678)
+    vc.call(G(SET_MT_SEED), 0x12345678)
     model = read_mt(vc)
     for _ in range(1300):                    # crosses two twists
-        if vc.call(dw.MT_RANDOM) != model.draw():
+        if vc.call(G(dw.MT_RANDOM)) != model.draw():
             raise SystemExit("the Python Mersenne Twister does not match the game's")
     print("Python Mersenne Twister matches the game's over 1,300 draws")
 
@@ -190,8 +196,8 @@ def main() -> int:
             seed = rng.getrandbits(32)
             committed, creates = [], []
             egg, after, calls = gift_egg(pc, ps, species, seed, watch={
-                dw.SET_EGG_STATS + 8: lambda c: committed.append(c.rng),
-                dw.CREATE_MON + 2: lambda c: creates.append(1)})
+                G(dw.SET_EGG_STATS) + 8: lambda c: committed.append(c.rng),
+                G(dw.CREATE_MON) + 2: lambda c: creates.append(1)})
             start = committed[0]
             replay = gift_egg(vc, vs, species, start)
             problems = []
@@ -217,14 +223,14 @@ def main() -> int:
         pd, vd = ps.daycare(parents), vs.daycare(parents)
         made = shiny = moved = farthest = 0
         for _ in range(args.count):
-            vc.call(SET_MT_SEED, rng.getrandbits(32))
+            vc.call(G(SET_MT_SEED), rng.getrandbits(32))
             for _ in range(rng.randrange(0, 40)):
-                vc.call(dw.MT_RANDOM)
+                vc.call(G(dw.MT_RANDOM))
             m0, lcrng = read_mt(vc), rng.getrandbits(32)
             committed, stores = [], []
             pid, after, lc_after = daycare_egg(pc, pd, m0, lcrng, watch={
-                dw.EGG_PID + 6: lambda c: committed.append((read_mt(c), c.rng)),
-                dw.SET_EGG_PID: lambda c: stores.append(1)})
+                G(dw.EGG_PID) + 6: lambda c: committed.append((read_mt(c), c.rng)),
+                G(dw.SET_EGG_PID): lambda c: stores.append(1)})
             start, lc_start = committed[0]
             replay_pid, replay_after, replay_lc = daycare_egg(vc, vd, start, lcrng)
             problems = []

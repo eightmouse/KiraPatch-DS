@@ -23,6 +23,7 @@ Requires the pinned `unicorn` package (see requirements-tooling.txt).
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import struct
 from dataclasses import dataclass
@@ -137,6 +138,31 @@ def _dumps_by_sha1() -> dict[str, Path]:
         if path.is_file() and path.suffix.lower() in ('.nds', '.srl'):
             found.setdefault(hashlib.sha1(path.read_bytes()).hexdigest(), path)
     return found
+
+
+# Pearl: the same code, except overlay 6's wild functions sit 12 bytes later
+# (matched function by function, src/kirapatch_ds/symbol_map.py).
+PEARL_EU_REV5 = dataclasses.replace(
+    DIAMOND_EU_REV5,
+    name='Pokemon - Pearl Version (Europe) (Rev 5)',
+    sha1='b5652db288c75417de159d93d297689c885dbbd1',
+    wild_create_mon=DIAMOND_EU_REV5.wild_create_mon + 0xC,
+    wild_encounter=DIAMOND_EU_REV5.wild_encounter + 0xC,
+    add_wild_to_battle=DIAMOND_EU_REV5.add_wild_to_battle + 0xC,
+)
+
+
+def _platinum() -> GameSymbols:
+    """Platinum: every address from the hook's table (tools/map_game.py)."""
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT / 'src'))
+    from kirapatch_ds.diamond_wild import PLATINUM_EU
+    fields = {k: PLATINUM_EU.at(v) for k, v in vars(DIAMOND_EU_REV5).items()
+              if isinstance(v, int) and 0x02000000 <= v < 0x02400000}
+    return dataclasses.replace(DIAMOND_EU_REV5, name=PLATINUM_EU.name, sha1=PLATINUM_EU.sha1, **fields)
+
+
+SYMBOLS = {'diamond': DIAMOND_EU_REV5, 'pearl': PEARL_EU_REV5, 'platinum': _platinum()}
 
 
 def find_rom(symbols: GameSymbols = DIAMOND_EU_REV5) -> Path:

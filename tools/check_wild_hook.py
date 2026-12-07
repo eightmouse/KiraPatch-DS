@@ -30,7 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ds_cpu import DsCpu, find_rom  # noqa: E402
+from ds_cpu import SYMBOLS, DsCpu, find_rom  # noqa: E402
+from kirapatch_ds import diamond_wild as dw  # noqa: E402
 from kirapatch_ds.diamond_wild import (  # noqa: E402
     LCG_ADD, LCG_MUL, WILD_ENCOUNTER, lcg_jump, patch_diamond_wild,
 )
@@ -41,7 +42,11 @@ GRASS = [(396, 2, 2), (399, 3, 3), (403, 4, 4), (81, 5, 5), (25, 6, 6), (401, 7,
          (396, 8, 8), (399, 2, 2), (403, 3, 3), (81, 4, 4), (25, 5, 5), (401, 6, 6)]
 SURF = [(72, 20, 30), (73, 25, 35), (54, 20, 30), (55, 30, 40), (81, 10, 20)] + [(72, 20, 30)] * 7
 FISH = [(129, 5, 10), (72, 10, 15), (118, 10, 20), (119, 20, 30), (130, 30, 40)] + [(129, 5, 10)] * 7
-REAL_CREATE = 0x0223C96A   # inside the game's own creation step (not the dry-run copy)
+GAME, SYM, G = None, None, (lambda a: a)   # set from --game
+
+
+def real_create() -> int:
+    return G(dw.WILD_CREATE) + 2   # inside the game's own creation step (not the dry-run copy)
 
 
 @dataclass(frozen=True)
@@ -88,7 +93,7 @@ class Pair:
     """The patched game and the unpatched one, each with its own lead."""
 
     def __init__(self, patched_rom: bytes) -> None:
-        self.p, self.v = DsCpu(patched_rom, patched=True), DsCpu()
+        self.p, self.v = DsCpu(patched_rom, SYM, patched=True), DsCpu(None, SYM)
         self.leads: dict[tuple, tuple[int, int]] = {}
 
     def lead(self, s: Scenario) -> tuple[int, int]:
@@ -103,8 +108,8 @@ class Pair:
                       repel=s.repel, rod=s.rod, battler=s.battler)
         committed, creates = [], []
         patched = self.p.generate_wild(seed, s.table, lead=lp, **common, watch={
-            WILD_ENCOUNTER + 6: lambda c: committed.append(c.rng),
-            REAL_CREATE: lambda c: creates.append(1)})
+            G(WILD_ENCOUNTER) + 6: lambda c: committed.append(c.rng),
+            real_create(): lambda c: creates.append(1)})
         own = self.v.generate_wild(seed, s.table, lead=lv, **common)
         replay = self.v.generate_wild(committed[0], s.table, lead=lv, **common)
         return patched, own, replay, committed[0], len(creates)
@@ -133,9 +138,14 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=40, help="encounters per scenario")
     parser.add_argument("--chain", type=int, default=300, help="back-to-back encounters")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--game", choices=sorted(dw.GAMES_BY_KEY), default="diamond")
     args = parser.parse_args()
+    global GAME, SYM, G
+    GAME, SYM = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
+    G = GAME.at
+    print(GAME.name)
 
-    rom, hook = patch_diamond_wild(find_rom().read_bytes(), args.odds)
+    rom, hook = patch_diamond_wild(find_rom(SYM).read_bytes(), args.odds)
     print(f"odds 1/{args.odds}: {hook.attempts} attempts, window {hook.window:#x}, span {hook.span:#x}")
     pair = Pair(rom)
     rng = random.Random(args.seed)

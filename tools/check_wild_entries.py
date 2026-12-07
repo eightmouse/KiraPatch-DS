@@ -29,17 +29,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ds_cpu import POKEMON_SIZE, DsCpu, decode_pokemon, find_rom  # noqa: E402
+from ds_cpu import POKEMON_SIZE, SYMBOLS, DsCpu, decode_pokemon, find_rom  # noqa: E402
 from kirapatch_ds import diamond_wild as dw  # noqa: E402
 
 TID, SID = 12345, 54321
 OT_ID = (SID << 16) | TID
-REAL_CREATE = dw.WILD_CREATE + 2
+GAME, SYM, G = None, None, (lambda a: a)   # set from --game
 SAVE_PARTY_GET = 0x0206BB1C
 SAVE_PROFILE_GET = 0x020238F4
 PROFILE_TRAINER_ID = 0x020239BC
 HONEY_TREE_SPECIES = 0x021F51D0
-RTC_WORK = 0x021C4808               # sGFRTCWork: the clock the met date is read from
 DEX_RECORD = 0x0202C144             # GiveMon: records the new Pokemon in the save
 SIDE_EFFECTS = {"radar set": dw.RADAR_CHAIN_SET, "radar step": dw.RADAR_CHAIN_STEP,
                 "radar reset": dw.RADAR_CHAIN_RESET, "honey tree cleared": dw.HONEY_TREE_CLEAR,
@@ -71,8 +70,6 @@ class Field:
         self._set_ability(lead_ability)
         self.save, self.profile = cpu.alloc(0x10), cpu.alloc(0x40)
         cpu.write_u32(self.profile + 0x10, OT_ID)        # where PlayerProfile_GetTrainerID reads it
-        # The clock as the game sees it once running: read OK, 2026-12-06 12:00:00.
-        cpu.write(RTC_WORK, struct.pack("<4I4I3I", 1, 0, 0, 0, 26, 12, 6, 0, 12, 0, 0))
         self.field = cpu.alloc(0x100)
         cpu.write_u32(self.field + 0xC, self.save)
         cpu.write_u32(self.field + 0x90, cpu.alloc(0x100))   # radar state: only the stood-in updates use it
@@ -80,18 +77,18 @@ class Field:
         self.setup = cpu.alloc(0x200)
         for slot in range(4):
             cpu.write_u32(self.setup + 4 + 4 * slot, self.enemy_party)
-        cpu.hle(SAVE_PARTY_GET, lambda: self.player_party)
-        cpu.hle(SAVE_PROFILE_GET, lambda: self.profile)
-        cpu.hle(HONEY_TREE_SPECIES, lambda: honey_species)
+        cpu.hle(G(SAVE_PARTY_GET), lambda: self.player_party)
+        cpu.hle(G(SAVE_PROFILE_GET), lambda: self.profile)
+        cpu.hle(G(HONEY_TREE_SPECIES), lambda: honey_species)
         for name, address in SIDE_EFFECTS.items():
-            cpu.hle(address, lambda name=name: self.calls.__setitem__(name, self.calls.get(name, 0) + 1))
+            cpu.hle(G(address), lambda name=name: self.calls.__setitem__(name, self.calls.get(name, 0) + 1))
 
     def _set_ability(self, ability: int) -> None:
         # The encounter params take the lead's ability from GetMonData(lead, MON_DATA_ABILITY);
         # write it through the game's own SetMonData so the encrypted data stays valid.
         value = self.cpu.alloc(4)
         self.cpu.write_u32(value, ability)
-        self.cpu.call(dw.SET_MON_DATA, self.lead, 0x0A, value)
+        self.cpu.call(G(dw.SET_MON_DATA), self.lead, 0x0A, value)
 
     def reset(self) -> None:
         self.calls.clear()
@@ -102,7 +99,7 @@ class Field:
     def params(self) -> int:
         params = self.cpu.alloc(0x14)
         level = decode_pokemon(self.cpu.read(self.lead, POKEMON_SIZE)).level
-        ability = self.cpu.call(0x020671BC, self.lead, 0x0A, 0)
+        ability = self.cpu.call(G(0x020671BC), self.lead, 0x0A, 0)
         self.cpu.write(params, struct.pack("<IIIBBB", OT_ID, 0, 0, level, 0, ability))
         return params
 
@@ -121,16 +118,16 @@ def run(cpu: DsCpu, f: Field, kind: str, seed: int, arg: dict, watch: dict | Non
         cpu.rng = seed
         if kind == "radar_patch":
             args = (f.field, f.lead, f.params(), f.slots(), 1, f.setup, arg["chain_species"], arg["chain_level"])
-            entry = dw.RADAR_PATCH
+            entry = G(dw.RADAR_PATCH)
         elif kind == "radar_chain":
             args = (arg["species"], arg["level"], 1, arg["shiny_patch"], OT_ID, f.params(), f.lead, f.setup)
-            entry = dw.RADAR_CHAIN
+            entry = G(dw.RADAR_CHAIN)
         elif kind == "gift":
-            args, entry = (0x0B, f.save, arg["species"], arg["level"], 0, 0x10, 0x0C), dw.GIVE_MON
+            args, entry = (0x0B, f.save, arg["species"], arg["level"], 0, 0x10, 0x0C), G(dw.GIVE_MON)
         elif kind == "honey":
-            args, entry = (f.field, f.setup), dw.HONEY_TREE
+            args, entry = (f.field, f.setup), G(dw.HONEY_TREE)
         else:
-            args, entry = (f.field, arg["species"], arg["level"], f.setup), dw.SCRIPTED
+            args, entry = (f.field, arg["species"], arg["level"], f.setup), G(dw.SCRIPTED)
         cpu.call(entry, *args, watch=watch or {})
         after = cpu.rng
         party, index = (f.player_party, 1) if kind == "gift" else (f.enemy_party, 0)
@@ -168,11 +165,16 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=40, help="encounters per scenario")
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--only", help="run only the scenarios whose name contains this text")
+    parser.add_argument("--game", choices=sorted(dw.GAMES_BY_KEY), default="diamond")
     args = parser.parse_args()
+    global GAME, SYM, G
+    GAME, SYM = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
+    G = GAME.at
+    print(GAME.name)
 
-    rom, hook = dw.patch_diamond_wild(find_rom().read_bytes(), args.odds)
+    rom, hook = dw.patch_diamond_wild(find_rom(SYM).read_bytes(), args.odds)
     print(f"odds 1/{args.odds}: {hook.attempts} attempts")
-    patched_cpu, vanilla_cpu = DsCpu(rom, patched=True), DsCpu()
+    patched_cpu, vanilla_cpu = DsCpu(rom, SYM, patched=True), DsCpu(None, SYM)
     rng = random.Random(args.seed)
     failures = made = shinies = searched = 0
     started = time.time()
@@ -180,8 +182,8 @@ def main() -> int:
         if args.only and args.only not in name:
             continue
         fp, fv = Field(patched_cpu, ability, 415), Field(vanilla_cpu, ability, 415)
-        entry = {"radar_patch": dw.RADAR_PATCH, "radar_chain": dw.RADAR_CHAIN,
-                 "honey": dw.HONEY_TREE, "scripted": dw.SCRIPTED, "gift": dw.GIVE_MON}[kind]
+        entry = {"radar_patch": G(dw.RADAR_PATCH), "radar_chain": G(dw.RADAR_CHAIN),
+                 "honey": G(dw.HONEY_TREE), "scripted": G(dw.SCRIPTED), "gift": G(dw.GIVE_MON)}[kind]
         left_alone = arg.get("shiny_patch", 0) != 0
         scenario_made = scenario_shiny = moved = 0
         seen_effects: set[str] = set()
@@ -190,7 +192,7 @@ def main() -> int:
             committed, creates = [], []
             mon, after, effects = run(patched_cpu, fp, kind, seed, arg, watch={
                 entry + 6: lambda c: committed.append(c.rng),
-                (dw.CREATE_MON + 2 if kind == "gift" else REAL_CREATE): lambda c: creates.append(1)})
+                (G(dw.CREATE_MON) + 2 if kind == "gift" else G(dw.WILD_CREATE) + 2): lambda c: creates.append(1)})
             own = run(vanilla_cpu, fv, kind, seed, arg)
             start = committed[0] if committed else seed
             replay = run(vanilla_cpu, fv, kind, start, arg)

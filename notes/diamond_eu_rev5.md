@@ -424,3 +424,54 @@ melonDS, endgame save, 1/2 build with the fast math: the user reports **no pause
 melonDS, endgame save, 1/1 build: **no pauses** in wild battles (the user's test). So with the fast math, 1/1 to 1/8192 is pause-free for wild Pokemon, and the "shiny first" redesign isn't needed for 1.0.
 
 Daycare at 1/1 (harness, 12 eggs each): without an Everstone the median is 2.4M instructions (max 14M); with one, median 5.9M and max 61M. That tail is inherent. When the Everstone applies, a shiny egg also needs the matching nature, so the MT must be drawn about 25x more (about 200k draws on average at 1/1). Possible trim: an ARM-mode Mersenne Twister and nature loop for the dry runs (about 75 -> 20-25 instructions per draw).
+
+## Pearl (EU) Rev 5
+
+Pearl's code is Diamond's, partly at other addresses. `src/kirapatch_ds/symbol_map.py` matches each function by its bytes, ignoring only what changes when code moves: `bl`/`blx` offsets, and literal-pool words pointing into the moved file. Each match must be unique.
+
+- Overlay 6 (wild): every hooked or copied function sits **12 bytes later** (`0x0223C854`-`0x0223D21C` checked: wild entry, radar, honey, scripted, creation step, radar shiny, slot pick, Magnet Pull/Static, add to battle).
+- Overlay 5 (daycare, gift eggs, honey tree) and the ARM9 code: same addresses (38 ARM9 functions the hook and harness use, checked one by one).
+- Data: most pointers in ARM9's literal pools are equal. The Mersenne Twister's index moved from `0x02105BA8` to `0x02105BB0` (its XOR table from `0x02105BAC` to `0x02105BB4`). The RNG state (`0x021C4D48`), the MT state (`0x021C4D4C`), the save pointer (`0x021C59C8`) and the RTC work (`0x021C4808`) are unchanged. Read from each game's own `LCRandom`, `MTRandom`, `sub_020225F8` and `GF_RTC_CopyDate` literals.
+- Overlay sizes and load addresses are identical; ARM9 is the same size (`0x107724`).
+
+`diamond_wild.py` now has a `Game` profile per dump (`DIAMOND_EU_REV5`, `PEARL_EU_REV5`): Diamond's addresses, plus the moved ranges and the MT index. `patch_wild` picks the profile by SHA-1. The harness has `PEARL_EU_REV5` symbols too, and every check tool takes `--game diamond|pearl`.
+
+Pearl harness results, all passing at 1/16 with the same counts as Diamond:
+- `check_wild_hook.py --game pearl`: 15 situations × 20 plus 100 back to back
+- `check_wild_entries.py --game pearl`: radar, honey, scripted, gifts, 15 each
+- `check_eggs.py --game pearl`: gift eggs, Manaphy, and daycare with and without Everstone and Masuda, 20 each
+
+The results match Diamond's exactly, as expected: the same code, from the same seeds. Pearl test ROM: `.work/pearl_test.nds` (1/8).
+
+## Platinum (EU)
+
+Map: pret `pokeplatinum` (US decomp, C sources with readable names), sparse-cloned to the scratchpad. The EU dump has its own addresses, so everything is found in the binary itself. `tools/map_game.py platinum` derives the full profile (67 addresses) from Diamond and refuses to finish if anything is unmapped or mapped two ways:
+
+1. **Same instructions** (`symbol_map.signature`, masking call offsets and in-RAM pointers), unique in the target: the wild entry (`TryGenerateWildMon`), radar chain (`CreateWildMon_FromRadarKeepChain`), honey (`CreateWildMon_HoneyTree`), scripted (`CreateWildMon_Scripted`), creation (`CreateWildMon`), radar shiny, the Magnet Pull/Static helpers, nature, grass slot, encounter params, `GiveMon`, the daycare egg PID and parent check, the PID helpers, `GetMonBaseStat`, shininess, `GetBoxMonData`, `PRandom`, daycare init. Plus, by their first 0x28 bytes, `Heap_Alloc`, `Heap_AllocAtEnd`, `FS_SeekFile` and `CreateBoxMon`.
+2. **Calls and pointers of matched pairs**: the n-th call and n-th RAM pointer correspond. This gives `LCRNG_Next`, `MTRNG_Next`, `CreateMon`, add-to-battle, `Heap_Free`, the honey-tree helpers, the egg-PID store and more. The file functions that changed between SDK builds come through two Diamond file loaders that call all five (`0x02006670`, `0x02069558`).
+3. **Anchors**, each documented in the tool:
+   - `CreateWildMon_FromRadarNoChain` `0x02241F7C`: same size as Diamond's, one instruction differs (it now uses the slot's maximum level). Found as the second call of the radar grass caller.
+   - `Egg_CreateEgg` `0x021E6CF0`: called between `Pokemon_Init` and `Party_AddPokemon` by both `ScrCmd_GiveEgg` and `GiveEgg`.
+   - `SaveData_Ptr` `0x020245A4`: of two identical accessors, the one in `savedata.c`'s link-order range.
+   - Masuda check `0x02026280`.
+   - The radar chain helpers `SetRadarMon` / `RadarChain_Increment` / `RadarChain_Clear`.
+   - The egg helpers: species name, `String_Free`, `TrainerInfo_*`, `UpdateMonStatusAndTrainerInfo`.
+   - The Pokedex record, `SetMTRNGSeed`.
+   - Data, from the game's own `LCRNG_Next` / `MTRNG_Next`. Platinum's `LCRNG_Next` loads the pointer `0x021BFB10` and keeps the state at `[ptr, #4]`, so the **RNG state is `0x021BFB14`**. I first read the pointer as the state. The harness caught it at once: the unpatched game gave a different Pokemon each run while the bench's "RNG after" never moved. MT state `0x021BFB18` (right after it, as in Diamond), MT index `0x02100834`.
+
+Safety review of what the dry runs skip in Platinum (decomp call graph, with the `LCRNG_RandMod` macro counted as a roll): `SetRadarMon`, `RadarChain_Increment` (including `TryReplaceLowestChainRecord`), `RadarChain_Clear`, `HoneyTree_Unslather`, `HoneyTree_GetSpecies` and `UpdateMonStatusAndTrainerInfo` never reach `LCRNG_Next`, `LCRNG_RandMod` or `MTRNG_Next`. The positive controls `CreateWildMon` and `Egg_CreateEgg` do. `Egg_CreateEgg` is Diamond's `ov05_SetEggStats` call for call.
+
+Layout:
+- Overlay 5 loads at `0x021D0D80`, overlay 6 at `0x0223E140` (size `0xB800`).
+- ARM9 is uncompressed (`0x1023F8` bytes) with the same two autoload blocks, so the hook's autoload block works unchanged.
+- Every entry's prologue is byte-identical to Diamond's.
+- Heaps: `0xD200 + 0x20E00 + 0x10 + 0x10D800` (decomp `include/constants/heap.h`), carved from the arena after the overlays (which end by `0x02270BC0`). They end by `0x023AD4D0`, so the hook block (`0x023C8000`-`0x023E0000`) is clear by about 107 KB. Diamond's margin is about 170 KB. To be confirmed on the emulator.
+
+`diamond_wild.py` has the profile `PLATINUM_EU` (explicit address table plus overlay addresses). The harness symbols come from the same table (`ds_cpu.SYMBOLS['platinum']`), and the check tools take `--game platinum`.
+
+Platinum harness results, all passing at 1/16:
+- `check_wild_hook.py --game platinum`: 15 situations × 20 plus 100 back to back
+- `check_wild_entries.py --game platinum`: radar (shiny patches untouched, 15/15), honey, scripted, starters, gifts, 15 each
+- `check_eggs.py --game platinum`: gift eggs, Manaphy untouched, daycare with and without Everstone and Masuda, 20 each. Platinum's own `MTRNG_Next` matches the Python model over 1,300 draws, which confirms the MT state address.
+
+A first run crashed inside the bench on three addresses only the tools use (`SetMTRNGSeed`, the honey species lookup, the Pokedex record). `map_game.py` now requires those too. Diamond and Pearl re-checked with the updated tools: all pass. Test ROM: `.work/platinum_test.nds` (1/8).
