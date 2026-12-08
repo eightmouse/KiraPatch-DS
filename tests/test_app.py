@@ -1,0 +1,71 @@
+"""The patcher app's helpers (no window, no ROMs needed)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from kirapatch_ds import app  # noqa: E402
+
+
+def fake_rom(tmp_path: Path, code: str, name: str = "game.nds") -> Path:
+    data = bytearray(0x400)
+    data[0x0C:0x10] = code.encode("ascii")
+    path = tmp_path / name
+    path.write_bytes(bytes(data))
+    return path
+
+
+def test_default_output_names() -> None:
+    rom = Path("C:/roms/Pokemon - Diamond.nds")
+    assert app.default_output(rom, 64).name == "Pokemon - Diamond [1 in 64].nds"
+    assert app.default_output(rom, 1).name == "Pokemon - Diamond [always shiny].nds"
+    assert app.default_output(rom, 64).parent == rom.parent
+
+
+def test_odds_are_the_slider_stops() -> None:
+    assert app.ODDS == tuple(2 ** k for k in range(13))
+
+
+def test_inspect_unknown_dump_of_a_known_game(tmp_path: Path) -> None:
+    item = app.inspect_rom(fake_rom(tmp_path, "ADAE"))
+    assert not item["supported"]
+    assert item["title"] == "Pokemon - Diamond"
+    assert "hasn't been checked" in item["message"]
+
+
+def test_inspect_heartgold_says_later(tmp_path: Path) -> None:
+    item = app.inspect_rom(fake_rom(tmp_path, "IPKE"))
+    assert not item["supported"] and "after 1.0" in item["message"]
+
+
+def test_inspect_non_rom_and_missing_file(tmp_path: Path) -> None:
+    tiny = tmp_path / "notes.txt"
+    tiny.write_text("hello")
+    assert app.inspect_rom(tiny)["message"] == "This doesn't look like a DS ROM."
+    assert "Couldn't read" in app.inspect_rom(tmp_path / "missing.nds")["message"]
+
+
+def test_api_exposes_only_methods(tmp_path: Path, monkeypatch) -> None:
+    # pywebview walks every public attribute of js_api; a public window
+    # attribute made it recurse through the whole native control tree.
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    api = app.Api([])
+    public = [name for name in vars(api) if not name.startswith("_")]
+    assert public == []
+
+
+def test_patch_refuses_to_overwrite_the_rom(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    rom = fake_rom(tmp_path, "ADAE")
+    result = app.Api([])._patch(rom, 64, {"wild"}, rom)
+    assert not result["ok"] and "never overwritten" in result["error"]
+    assert rom.read_bytes()[0x0C:0x10] == b"ADAE"
+
+
+def test_patch_refuses_unknown_dump(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    out = tmp_path / "out.nds"
+    result = app.Api([])._patch(fake_rom(tmp_path, "ADAE"), 64, {"wild"}, out)
+    assert not result["ok"] and not out.exists()

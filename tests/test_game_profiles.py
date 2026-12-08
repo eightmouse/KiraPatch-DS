@@ -31,5 +31,18 @@ class GameProfileTests(unittest.TestCase):
         self.assertEqual(dw.PLATINUM_EU.at(dw.RNG_STATE), 0x021BFB14)   # [0x021BFB10 + 4], not the pointer
 
 
+
+class CategoryTests(unittest.TestCase):
+    def test_every_entry_belongs_to_exactly_one_category(self) -> None:
+        names = [n for entries in dw.CATEGORIES.values() for n in entries]
+        self.assertEqual(sorted(names), sorted(e.name for e in dw.ENTRIES))
+
+    def test_rejects_unknown_or_empty_categories(self) -> None:
+        with self.assertRaises(ValueError):
+            dw.patch_wild(b"", 64, {"wild", "trainers"})
+        with self.assertRaises(ValueError):
+            dw.patch_wild(b"", 64, set())
+
+
 if __name__ == "__main__":
     unittest.main()

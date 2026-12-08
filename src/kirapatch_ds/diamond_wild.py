@@ -1046,8 +1046,28 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     return WildHook(odds, attempts, window, stride, span, layout, entry_offsets, bytes(payload))
 
 
-def patch_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
-    """A supported dump (see GAMES) with the hook at the given odds."""
+# What the app's switches turn on: each category is the hook entries it wires in.
+# A category that is off keeps the game's own code at its entries, byte for byte.
+CATEGORIES = {
+    "wild": ("wild",),                      # grass, surfing, fishing, swarms
+    "radar": ("radar_chain", "radar_patch"),
+    "honey": ("honey",),
+    "legendaries": ("scripted",),           # legendaries, story Pokemon, Diamond/Pearl's first battle
+    "gifts": ("gift",),                     # starters, Eevee, fossils
+    "eggs": ("gift_egg", "daycare"),
+}
+
+
+def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | None = None) -> tuple[bytes, WildHook]:
+    """A supported dump (see GAMES) with the hook at the given odds, for the given categories (all by default)."""
+    if categories is None:
+        categories = set(CATEGORIES)
+    unknown = set(categories) - set(CATEGORIES)
+    if unknown:
+        raise ValueError(f"unknown categories: {', '.join(sorted(unknown))}")
+    if not categories:
+        raise ValueError("choose at least one kind of Pokemon")
+    enabled = {name for category in categories for name in CATEGORIES[category]}
     game = GAMES.get(hashlib.sha1(clean).hexdigest())
     if game is None:
         raise ValueError("this dump is not one KiraPatch DS has been checked against")
@@ -1067,6 +1087,8 @@ def patch_wild(clean: bytes, odds: int) -> tuple[bytes, WildHook]:
     rom.add_arm9_autoload(BLOCK_START, hook.payload)   # code before the autoload data keeps its place
     arm9_offset = rom.u32(0x20)
     for e in entries:
+        if e.name not in enabled:
+            continue
         site = e.start + e.hook_offset
         bl = encode_thumb_bl(site, BLOCK_START + hook.entry_offsets[e.name])
         overlay = _module(frozen, e.start, game.overlays)

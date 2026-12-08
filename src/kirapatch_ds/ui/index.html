@@ -80,7 +80,7 @@ header { display: flex; align-items: center; gap: 10px; padding: 16px 24px 8px; 
 #themeBtn:hover svg { transform: rotate(25deg); }
 
 /* Layout */
-main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 8px 24px 16px; min-height: 0; }
+main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 8px 24px 16px; min-height: 0; overflow: auto; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px;
   transition: background-color .3s ease, border-color .3s ease; }
 .label { font-size: 11.5px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
@@ -90,7 +90,7 @@ main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 8px 
 
 /* ROM card */
 .drop { border: 1.5px dashed var(--line-strong); border-radius: 10px; padding: 34px 16px; text-align: center;
-  display: flex; flex-direction: column; align-items: center; gap: 10px; transition: border-color .25s, background-color .25s; cursor: pointer; }
+  display: flex; flex-direction: column; align-items: center; gap: 10px; transition: border-color .25s, background-color .25s, transform .25s var(--spring); cursor: pointer; }
 .drop:hover { border-color: var(--accent); background: var(--accent-soft); }
 .drop svg { width: 30px; height: 30px; stroke: var(--muted); fill: none; stroke-width: 1.6; transition: transform .35s var(--spring), stroke .25s; }
 .drop:hover svg { transform: translateY(-4px); stroke: var(--accent); }
@@ -250,11 +250,25 @@ footer { padding: 0 24px 20px; }
 .state-done .out, .state-done .go, .state-done #changeOut { display: none; }
 .state-done .done-row { display: flex; }
 
+/* Error */
+.error-row { flex: 1; display: none; align-items: center; gap: 12px; }
+.error-row .cross { width: 36px; height: 36px; border-radius: 50%; background: var(--bad-soft); display: grid; place-items: center; flex: none; animation: popin .45s var(--spring) both; }
+.error-row .cross svg { width: 16px; height: 16px; stroke: var(--bad); fill: none; stroke-width: 2.6; }
+.error-row .txt { min-width: 0; flex: 1; animation: enter .4s .1s var(--ease) both; }
+.error-row b { display: block; font-size: 13.5px; }
+.error-row span { font-size: 12px; color: var(--muted); }
+.state-error .out, .state-error .go, .state-error #changeOut { display: none; }
+.state-error .error-row { display: flex; }
+.bar.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.drop.dragging { border-color: var(--accent); background: var(--accent-soft); transform: scale(1.01); }
+.drop.dragging svg { transform: translateY(-4px); stroke: var(--accent); }
+
 .hidden { display: none !important; }
 
 /* Mockup-only: jump between states */
-.mock { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 10px;
+.mock { display: none; position: fixed; left: 50%; top: 12px; transform: translateX(-50%); gap: 4px; padding: 4px; border-radius: 10px;
   background: var(--surface); border: 1px dashed var(--line-strong); font-size: 11px; z-index: 5; }
+body.browser .mock { display: flex; }
 .mock span { color: var(--muted); padding: 4px 6px; }
 .mock button { border: 0; background: transparent; padding: 4px 8px; border-radius: 6px; cursor: pointer; color: var(--muted); }
 .mock button.on { background: var(--accent-soft); color: var(--accent); }
@@ -267,11 +281,11 @@ footer { padding: 0 24px 20px; }
 <body>
 <div class="app" id="app">
   <header>
-    <img class="logo" src="logo.png" alt="">
+    <img class="logo" id="logo" src="logo.png" alt="">
     <div class="brand">KiraPatch DS</div>
-    <div class="pill">1.0 preview</div>
+    <div class="pill" id="version">1.0 preview</div>
     <div class="spacer"></div>
-    <button class="icon-btn" title="How it works" onclick="alert('Mockup: opens the How it works page.')">
+    <button class="icon-btn" title="How it works" onclick="KP.help()">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4M12 17h.01"/></svg>
     </button>
     <button class="icon-btn" id="themeBtn" title="Light / dark"><svg viewBox="0 0 24 24" id="themeIcon"></svg></button>
@@ -281,49 +295,39 @@ footer { padding: 0 24px 20px; }
     <section class="col">
       <div class="card enter" id="romCard">
         <p class="label">Game</p>
-        <div id="romEmpty" class="drop" onclick="setState('loaded')">
+        <div id="romEmpty" class="drop" onclick="KP.pick()">
           <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <strong>Drop a ROM here</strong>
           <span>or click to choose a .nds file</span>
         </div>
         <div id="romLoaded" class="hidden">
           <div class="game">
-            <div class="tile" id="tile"><b>D</b></div>
+            <div class="tile" id="tile"><b id="tileLetter">D</b></div>
             <div>
-              <h2>Pokemon - Diamond</h2>
-              <p>Europe · Rev 5 · ADAE</p>
+              <h2 id="gameTitle"></h2>
+              <p id="gameDetail"></p>
             </div>
           </div>
-          <dl class="facts">
-            <dt>File</dt><dd>Pokemon - Diamond Version (Europe) (Rev 5).nds</dd>
-            <dt>SHA-1</dt><dd>66d2fbfb0dbc…950092bc</dd>
-            <dt>Size</dt><dd>64 MB</dd>
+          <dl class="facts" id="facts">
+            <dt>File</dt><dd id="factFile"></dd>
+            <dt>SHA-1</dt><dd id="factSha"></dd>
+            <dt>Size</dt><dd id="factSize"></dd>
           </dl>
-          <div class="row-between">
+          <div class="row-between" id="okRow">
             <span class="badge ok draw"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Verified dump</span>
-            <button class="link" onclick="setState('empty')">Change</button>
+            <button class="link" onclick="KP.pick()">Change</button>
           </div>
-        </div>
-        <div id="romBad" class="hidden">
-          <div class="game">
-            <div class="tile" style="background:linear-gradient(145deg,#8a8a93,#4a4a52)"><b>?</b></div>
-            <div>
-              <h2>Pokemon - Pearl</h2>
-              <p>Europe · Rev 5 · APAE</p>
-            </div>
+          <div id="badRow" class="hidden">
+            <span class="badge bad"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3.5h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" stroke-linecap="round"/></svg>Not supported</span>
+            <p class="support" id="badMessage" style="margin:12px 0 0"></p>
+            <div style="margin-top:12px"><button class="link" onclick="KP.pick()">Choose another ROM</button></div>
           </div>
-          <span class="badge bad"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3.5h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" stroke-linecap="round"/></svg>Not supported yet</span>
-          <p class="support" style="margin:12px 0 0">This game hasn't been checked against its own code yet, so KiraPatch DS won't patch it. Pearl is next on the list.</p>
-          <div style="margin-top:12px"><button class="link" onclick="setState('empty')">Choose another ROM</button></div>
         </div>
       </div>
 
       <div class="card enter" style="animation-delay:.08s">
         <p class="label">Supported games</p>
-        <div class="support">
-          <div><span class="dot on"></span>Diamond (EU) Rev 5</div>
-          <div><span class="dot soon"></span>Pearl · Platinum · HeartGold · SoulSilver <i>(coming)</i></div>
-        </div>
+        <div class="support" id="supported"></div>
       </div>
     </section>
 
@@ -349,14 +353,14 @@ footer { padding: 0 24px 20px; }
       <div class="card enter" style="animation-delay:.12s">
         <p class="label">Applies to</p>
         <div class="cover" id="cover">
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20c2-5 3-9 3-14m4 14c1-4 1.5-8 1-12m5 12c-1-3-1-7 1-10M3 20h18"/></svg><i class="switch"></i></div><b>Wild Pokemon</b><span>Grass, surfing, fishing and swarms</span></div>
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M6 6l1.5 1.5m9 9L18 18M6 18l1.5-1.5m9-9L18 6"/></svg><i class="switch"></i></div><b>Poke Radar</b><span>Shaking grass and chains</span></div>
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 21V11m0 0c-3 0-6-2-6-6 3 0 6 2 6 6zm0 0c3 0 6-2 6-6-3 0-6 2-6 6z"/></svg><i class="switch"></i></div><b>Honey trees</b><span>Pokemon drawn by honey</span></div>
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/></svg><i class="switch"></i></div><b>Legendaries</b><span>And other story battles</span></div>
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8v12M4 12h16M12 8c-2-4-6-3-5 0m5 0c2-4 6-3 5 0"/></svg><i class="switch"></i></div><b>Starters & gifts</b><span>Starter, Eevee, fossils</span></div>
-          <div class="cv"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3c-4 0-7 6-7 10a7 7 0 0 0 14 0c0-4-3-10-7-10z"/></svg><i class="switch"></i></div><b>Eggs</b><span>Daycare and gift eggs</span></div>
+          <div class="cv" data-cat="wild"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M4 20c2-5 3-9 3-14m4 14c1-4 1.5-8 1-12m5 12c-1-3-1-7 1-10M3 20h18"/></svg><i class="switch"></i></div><b>Wild Pokemon</b><span>Grass, surfing, fishing and swarms</span></div>
+          <div class="cv" data-cat="radar"><div class="top"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M6 6l1.5 1.5m9 9L18 18M6 18l1.5-1.5m9-9L18 6"/></svg><i class="switch"></i></div><b>Poke Radar</b><span>Shaking grass and chains</span></div>
+          <div class="cv" data-cat="honey"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 21V11m0 0c-3 0-6-2-6-6 3 0 6 2 6 6zm0 0c3 0 6-2 6-6-3 0-6 2-6 6z"/></svg><i class="switch"></i></div><b>Honey trees</b><span>Pokemon drawn by honey</span></div>
+          <div class="cv" data-cat="legendaries"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/></svg><i class="switch"></i></div><b>Legendaries</b><span>And other story battles</span></div>
+          <div class="cv" data-cat="gifts"><div class="top"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8v12M4 12h16M12 8c-2-4-6-3-5 0m5 0c2-4 6-3 5 0"/></svg><i class="switch"></i></div><b>Starters & gifts</b><span>Starter, Eevee, fossils</span></div>
+          <div class="cv" data-cat="eggs"><div class="top"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3c-4 0-7 6-7 10a7 7 0 0 0 14 0c0-4-3-10-7-10z"/></svg><i class="switch"></i></div><b>Eggs</b><span>Daycare and gift eggs</span></div>
         </div>
-        <p class="note">The Poke Radar's own shiny patches and the Manaphy egg always stay exactly as the game makes them.</p>
+        <p class="note" id="coverNote">The Poke Radar's own shiny patches and the Manaphy egg always stay exactly as the game makes them.</p>
       </div>
     </section>
   </main>
@@ -378,11 +382,16 @@ footer { padding: 0 24px 20px; }
       <div class="done-row" id="doneRow">
         <div class="tick" id="tick"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         <div class="txt"><b>Patched ROM ready</b><span id="doneName"></span></div>
-        <button class="secondary" onclick="alert('Mockup: opens the folder.')">Show in folder</button>
-        <button class="secondary" onclick="setState('loaded')">Done</button>
+        <button class="secondary" onclick="KP.showFolder()">Show in folder</button>
+        <button class="secondary" onclick="KP.finish()">Done</button>
       </div>
-      <button class="secondary" id="changeOut" onclick="alert('Mockup: choose where to save.')">Change</button>
-      <button class="primary go" id="go" onclick="patch()">
+      <div class="error-row" id="errorRow">
+        <div class="cross"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke-linecap="round"/></svg></div>
+        <div class="txt"><b>Couldn't create the ROM</b><span id="errorText"></span></div>
+        <button class="secondary" onclick="KP.finish()">OK</button>
+      </div>
+      <button class="secondary" id="changeOut" onclick="KP.changeOutput()">Change</button>
+      <button class="primary go" id="go" onclick="KP.patch()">
         <svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.6L20 9l-4.4 3.9L17 19l-5-3.2L7 19l1.4-6.1L4 9l5.8-.4z" stroke-linejoin="round"/></svg>
         Create patched ROM
       </button>
@@ -393,26 +402,35 @@ footer { padding: 0 24px 20px; }
 
 <div class="mock" id="mock"><span>Mockup states:</span>
   <button data-s="empty">No ROM</button><button data-s="loaded">Ready</button><button data-s="bad">Unsupported</button>
-  <button data-s="patching">Patching</button><button data-s="done">Done</button>
+  <button data-s="patching">Patching</button><button data-s="done">Done</button><button data-s="error">Error</button>
 </div>
 
 <script>
+// KiraPatch DS: the page talks to the app through window.pywebview.api (src/kirapatch_ds/app.py).
+// Opened in a plain browser, it runs as a design mockup with demo data (the "Mockup states" bar).
 const ODDS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];   // 8192 is the game's own: shown, not chosen
+const CATS = ['wild', 'radar', 'honey', 'legendaries', 'gifts', 'eggs'];
 const $ = id => document.getElementById(id);
 const slider = $('odds');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let shown = ODDS[+slider.value], loaded = true;
+const TWINKLE = '<svg viewBox="0 0 24 24"><path d="M12 0l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/></svg>';
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>';
+const MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>';
 
-// Labels sit exactly under the thumb's stops (the thumb is 20px wide).
-ODDS.forEach((n, i) => {
+let api = null;                 // the app's API, or null in a browser
+let rom = null;                 // the inspected ROM (see app.inspect_rom)
+let output = '', customOutput = false, lastPath = '';
+let shown = ODDS[+slider.value];
+let ready = false;
+
+// ---------------------------------------------------------------- odds
+ODDS.forEach((n, i) => {           // labels sit exactly under the thumb's stops (the thumb is 20px wide)
   const t = document.createElement('span');
   t.textContent = n;
   t.style.left = `calc(10px + (100% - 20px) * ${i / (ODDS.length - 1)})`;
   t.onclick = () => { slider.value = i; showOdds(); };
   $('ticks').appendChild(t);
 });
-
-const TWINKLE = '<svg viewBox="0 0 24 24"><path d="M12 0l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/></svg>';
 function readoutHTML(n) {
   if (n > 1) return '<small>1 in</small>' + n;
   return '<span class="always">Always'
@@ -425,7 +443,7 @@ function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as
   shown = to;
   if (from === to || reduced) { $('readout').innerHTML = readoutHTML(to); return; }
   const step = now => {
-    if (shown !== to) return;                      // a newer change took over
+    if (shown !== to) return;
     const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
     const v = Math.round(Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * e));
     $('readout').innerHTML = readoutHTML(k < 1 ? v : to);
@@ -433,7 +451,8 @@ function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as
   };
   requestAnimationFrame(step);
 }
-function showOdds() {
+function odds() { return ODDS[+slider.value]; }
+function showOdds(save = true) {
   const v = +slider.value, n = ODDS[v];
   slider.style.setProperty('--fill', (v / (ODDS.length - 1) * 100) + '%');
   if (n !== shown) {
@@ -442,37 +461,79 @@ function showOdds() {
   }
   $('explain').innerHTML = n === 1 ? 'practically <b>every</b> Pokemon<br>is shiny'
     : 'about <b>' + (8192 / n) + '×</b> the original<br>1 in 8192';
-  if (loaded) {
-    const tag = n === 1 ? 'always shiny' : '1 in ' + n;
-    $('outName').textContent = $('doneName').textContent = 'Pokemon - Diamond Version (Europe) (Rev 5) [' + tag + '].nds';
-  }
   document.querySelectorAll('#ticks span').forEach((t, i) => t.classList.toggle('on', i === v));
+  if (!customOutput) updateOutput();
+  if (save && ready) savePrefs();
 }
-slider.addEventListener('input', showOdds);
+slider.addEventListener('input', () => showOdds());
 
+// ---------------------------------------------------------------- categories
+function categories() { return [...document.querySelectorAll('.cv:not(.off)')].map(cv => cv.dataset.cat); }
 function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 document.querySelectorAll('.cv').forEach(cv => cv.onclick = () => {
   cv.classList.toggle('off');
   if (!cv.classList.contains('off')) restart(cv, 'pop');
+  updateGo(); savePrefs();
 });
-
-function setState(s) {
-  const bar = $('bar');
-  loaded = ['loaded', 'patching', 'done'].includes(s);
-  $('romEmpty').classList.toggle('hidden', s !== 'empty');
-  $('romLoaded').classList.toggle('hidden', !loaded);
-  $('romBad').classList.toggle('hidden', s !== 'bad');
-  bar.classList.remove('state-patching', 'state-done', 'glow');
-  if (s === 'patching') bar.classList.add('state-patching');
-  if (s === 'done') { void bar.offsetWidth; bar.classList.add('state-done', 'glow'); burst(); }
-  $('go').disabled = !loaded;
-  if (!loaded) $('outName').textContent = 'Choose a supported ROM first'; else showOdds();
-  if (s === 'loaded') { restart($('tile'), 'shine'); restart($('romLoaded'), 'stagger'); }
-  if (s === 'bad') restart($('romBad'), 'stagger');
-  if (s === 'empty') restart($('romEmpty'), 'enter');
-  document.querySelectorAll('#mock button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+function updateGo() {
+  const none = categories().length === 0;
+  $('go').disabled = !rom || !rom.supported || none;
+  $('coverNote').textContent = none ? 'Turn on at least one kind of Pokemon to create a ROM.'
+    : "The Poke Radar's own shiny patches and the Manaphy egg always stay exactly as the game makes them.";
 }
 
+// ---------------------------------------------------------------- theme and settings
+function applyTheme(t) { document.documentElement.dataset.theme = t; $('themeIcon').innerHTML = t === 'dark' ? SUN : MOON; }
+$('themeBtn').onclick = () => { applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); savePrefs(); };
+function savePrefs() {
+  if (api && ready) api.set_prefs({ theme: document.documentElement.dataset.theme, odds: odds(), categories: categories() });
+}
+
+// ---------------------------------------------------------------- the game card
+function showRom(item) {
+  rom = item; customOutput = false;
+  $('romEmpty').classList.toggle('hidden', !!item);
+  $('romLoaded').classList.toggle('hidden', !item);
+  if (item) {
+    $('gameTitle').textContent = item.title;
+    $('gameDetail').textContent = item.detail;
+    $('factFile').textContent = item.file;
+    $('factSha').textContent = item.sha1 || '—';
+    $('factSize').textContent = item.size || '—';
+    const [a, b, c] = item.colors;
+    $('tile').style.background = `linear-gradient(145deg, ${a}, ${b} 55%, ${c})`;
+    $('tileLetter').textContent = item.letter;
+    $('okRow').classList.toggle('hidden', !item.supported);
+    $('badRow').classList.toggle('hidden', item.supported);
+    $('badMessage').textContent = item.message;
+    restart($('romLoaded'), 'stagger');
+    if (item.supported) restart($('tile'), 'shine');
+  } else {
+    restart($('romEmpty'), 'enter');
+  }
+  setBar('');
+  updateOutput(); updateGo();
+}
+async function updateOutput() {
+  if (!rom || !rom.supported) { output = ''; $('outName').textContent = 'Choose a supported ROM first'; return; }
+  if (!customOutput) output = api ? await api.default_output(rom.path, odds()) : demoOutput();
+  $('outName').textContent = output.split(/[\\/]/).pop();
+  $('outName').title = output;
+}
+
+// ---------------------------------------------------------------- the bar: patching, done, error
+function setBar(state) {
+  const bar = $('bar');
+  bar.classList.remove('state-patching', 'state-done', 'state-error', 'glow', 'bad');
+  if (state) { void bar.offsetWidth; bar.classList.add('state-' + state); }
+  if (state === 'done') { bar.classList.add('glow'); burst(); }
+  if (state === 'error') bar.classList.add('bad');
+  $('changeOut').classList.toggle('hidden', !rom || !rom.supported || !!state);
+}
+function progress(step) {      // 0 checking, 1 adding the hook, 2 writing, 3 written
+  ['s1', 's2', 's3'].forEach((id, k) => $(id).className = 'step' + (k < step ? ' done' : k === step ? ' on' : ''));
+  $('meter').style.width = (step >= 3 ? 100 : (step + .5) / 3 * 100) + '%';
+}
 function burst() {  // a few small sparkles out of the check mark
   const tick = $('tick');
   tick.querySelectorAll('.spark').forEach(x => x.remove());
@@ -481,37 +542,117 @@ function burst() {  // a few small sparkles out of the check mark
     const a = i / 10 * Math.PI * 2 + Math.random() * .4, r = 24 + Math.random() * 16;
     const s = document.createElement('div');
     s.className = 'spark';
-    s.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 0l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/></svg>';
+    s.innerHTML = TWINKLE;
     s.style.setProperty('--dx', Math.cos(a) * r + 'px');
     s.style.setProperty('--dy', Math.sin(a) * r + 'px');
     s.style.animationDelay = (.15 + Math.random() * .15) + 's';
     tick.appendChild(s);
   }
 }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function patch() {
-  setState('patching');
-  const steps = ['s1', 's2', 's3'];
-  steps.forEach(id => $(id).className = 'step');
-  $('meter').style.width = '0';
-  let i = 0;
-  const tick = () => {
-    steps.forEach((id, k) => $(id).className = 'step' + (k < i ? ' done' : k === i ? ' on' : ''));
-    $('meter').style.width = (Math.min(i + .5, 3) / 3 * 100) + '%';
-    if (i++ < 3) setTimeout(tick, 750); else { $('meter').style.width = '100%'; setTimeout(() => setState('done'), 450); }
-  };
-  tick();
+window.KP = {
+  async pick() {
+    if (!api) return demoState('loaded');
+    const item = await api.pick_rom();
+    if (item) showRom(item);
+  },
+  loaded(item) { showRom(item); },
+  setDragging(on) { $('romEmpty').classList.toggle('dragging', !!on); },
+  progress,
+  async patch() {
+    if (!rom || !rom.supported) return;
+    setBar('patching'); progress(0);
+    const started = performance.now();
+    const result = api ? await api.patch(rom.path, odds(), categories(), output) : await demoPatch();
+    await sleep(Math.max(0, 900 - (performance.now() - started)));   // let the steps be seen
+    if (result.ok) {
+      progress(3); await sleep(250);
+      lastPath = result.path;
+      $('doneName').textContent = result.name;
+      setBar('done');
+    } else {
+      $('errorText').textContent = result.error;
+      setBar('error');
+    }
+  },
+  finish() { setBar(''); updateOutput(); },
+  showFolder() { if (api && lastPath) api.show_in_folder(lastPath); },
+  async changeOutput() {
+    if (!api || !output) return;
+    const chosen = await api.choose_output(output);
+    if (chosen) { output = chosen; customOutput = true; updateOutput(); }
+  },
+  help() { if (api) api.open_help(); },
+};
+
+// Dragging a file over the window lights the drop zone; the app reads the dropped file.
+let dragDepth = 0;
+document.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; KP.setDragging(true); });
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; KP.setDragging(false); } });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; KP.setDragging(false); });
+
+// ---------------------------------------------------------------- start
+function renderSupported(list) {
+  $('supported').innerHTML = list.map(g => `<div><span class="dot ${g.on ? 'on' : 'soon'}"></span>${g.name}${g.on ? '' : ' <i>(coming)</i>'}</div>`).join('');
 }
-document.querySelectorAll('#mock button').forEach(b => b.onclick = () => b.dataset.s === 'patching' ? patch() : setState(b.dataset.s));
+function applySettings(info) {
+  applyTheme(info.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  const i = ODDS.indexOf(info.odds); slider.value = i < 0 ? 6 : i;
+  const on = new Set(info.categories || CATS);
+  document.querySelectorAll('.cv').forEach(cv => cv.classList.toggle('off', !on.has(cv.dataset.cat)));
+  renderSupported(info.supported);
+  if (info.logo) $('logo').src = info.logo;
+  if (info.version) $('version').textContent = 'v' + info.version;
+  $('readout').innerHTML = readoutHTML(shown = ODDS[+slider.value]);
+  showOdds(false);
+  showRom(info.startup || null);
+  ready = true;
+}
+async function startApp() {
+  if (api) return;
+  api = window.pywebview.api;
+  applySettings(await api.get_info());
+}
+window.addEventListener('pywebviewready', startApp);
+setTimeout(() => {               // no app after a moment: a plain browser, so run the mockup
+  if (window.pywebview && window.pywebview.api) return startApp();
+  document.body.classList.add('browser');
+  applySettings({ theme: null, odds: 64, categories: CATS, logo: '',
+    supported: [{ name: 'Diamond (EU) Rev 5', on: true }, { name: 'Pearl (EU) Rev 5', on: true },
+                { name: 'Platinum (EU)', on: true }, { name: 'HeartGold · SoulSilver', on: false }], startup: DEMO.diamond });
+}, 400);
 
-const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>';
-const MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>';
-function applyTheme(t) { document.documentElement.dataset.theme = t; $('themeIcon').innerHTML = t === 'dark' ? SUN : MOON; }
-applyTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-$('themeBtn').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-
-$('readout').innerHTML = readoutHTML(shown);
-setState('loaded');
+// ---------------------------------------------------------------- mockup (browser only)
+const DEMO = {
+  diamond: { path: 'Pokemon - Diamond Version (Europe) (Rev 5).nds', file: 'Pokemon - Diamond Version (Europe) (Rev 5).nds',
+             supported: true, title: 'Pokemon - Diamond', detail: 'Europe · Rev 5 · ADAE', letter: 'D',
+             colors: ['#6f8fe8', '#3b5bc4', '#233a8f'], sha1: '66d2fbfb0dbc…950092bc', size: '64 MB', message: '' },
+  soulsilver: { path: 'Pokemon - SoulSilver Version (Europe).nds', file: 'Pokemon - SoulSilver Version (Europe).nds',
+                supported: false, title: 'Pokemon - SoulSilver', detail: 'IPGE · revision 10', letter: 'SS',
+                colors: ['#d5dae3', '#9aa3b3', '#5f6878'], sha1: '27a25c23aa1c…dbc97730', size: '128 MB',
+                message: "SoulSilver isn't supported yet: HeartGold and SoulSilver come after 1.0." },
+};
+function demoOutput() {
+  const n = odds(), tag = n === 1 ? 'always shiny' : '1 in ' + n;
+  return rom.file.replace(/\.nds$/, '') + ' [' + tag + '].nds';
+}
+async function demoPatch() {
+  for (let i = 1; i <= 2; i++) { await sleep(500); progress(i); }
+  await sleep(400);
+  return { ok: true, path: demoOutput(), name: demoOutput() };
+}
+function demoState(s) {
+  if (s === 'empty') showRom(null);
+  else if (s === 'loaded') showRom(DEMO.diamond);
+  else if (s === 'bad') showRom(DEMO.soulsilver);
+  else if (s === 'patching') { showRom(DEMO.diamond); KP.patch(); }
+  else if (s === 'done') { showRom(DEMO.diamond); $('doneName').textContent = demoOutput(); setBar('done'); }
+  else if (s === 'error') { showRom(DEMO.diamond); $('errorText').textContent = 'Couldn\'t write the file (the disk is full).'; setBar('error'); }
+  document.querySelectorAll('#mock button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+}
+document.querySelectorAll('#mock button').forEach(b => b.onclick = () => demoState(b.dataset.s));
 </script>
 </body>
 </html>

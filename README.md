@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.10.0** is the current version: a test build. In Diamond, Pearl and Platinum, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. There's no patcher app yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.11.0** is the current version: a preview of the patcher app. In Diamond, Pearl and Platinum, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
 
 ## What's New
 
-**0.10.0:** Pearl and Platinum work too, with the same coverage as Diamond, confirmed on the test bench and in melonDS. Scripted battles (the first battle, legendaries) no longer pause at very high odds. [Notes](docs/RELEASE_NOTES_0.10.0.md)
+**0.11.0:** the patcher app. Drop in your ROM, pick the odds (1 in 4096 up to Always) and which Pokemon they apply to, and get a patched copy; the original is never changed. [Notes](docs/RELEASE_NOTES_0.11.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -26,21 +26,32 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): test build, shinies legal in PKHeX |
-| Pokemon - Pearl (EU) Rev 5 | yes | same as Diamond: test build, checked on the bench and in melonDS |
-| Pokemon - Platinum (EU) | yes | same as Diamond: test build, checked on the bench and in melonDS |
+| Pokemon - Diamond (EU) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): preview, shinies legal in PKHeX |
+| Pokemon - Pearl (EU) Rev 5 | yes | same as Diamond: preview, checked on the bench and in melonDS |
+| Pokemon - Platinum (EU) | yes | same as Diamond: preview, checked on the bench and in melonDS |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
-The `patch` command still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. The new hook is built with `tools/build_wild_test.py` for now, and will replace it in `patch` at 1.0.
+The `patch` command of the command-line tool still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. Use the patcher app instead; the command will switch to the new hook at 1.0.
 
 **Coming next:**
 
-- 1.0: the patcher app
+- 1.0: a full legality pass (many shinies, every kind of encounter, all three games, checked in PKHeX), then a standalone .exe
 - then HeartGold / SoulSilver
 
 ## Usage
+
+### Patcher app
+
+```powershell
+pip install -r requirements-gui.txt
+python kirapatch_ds_gui.py
+```
+
+Drop a ROM on the window (or click to choose one), pick the odds and what they apply to, then press **Create patched ROM**. The patched copy is saved next to your ROM, for example `Pokemon - Diamond Version (Europe) (Rev 5) [1 in 64].nds`; your original is never changed. It uses the Edge WebView2 runtime that comes with Windows 10 and 11.
+
+### Developer tools
 
 Put clean dumps in `.nds/`, with any file names. Then:
 
