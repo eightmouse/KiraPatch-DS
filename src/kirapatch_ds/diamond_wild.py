@@ -200,6 +200,11 @@ class Game:
     mt_index: int = MT_INDEX
     addresses: dict = field(default_factory=dict)  # Diamond address -> this game's (tools/map_game.py)
     overlays: dict = field(default_factory=lambda: dict(OVERLAYS))   # overlay -> load address
+    # A game whose encounter code was rewritten (HeartGold, SoulSilver) brings its own entries,
+    # helpers and app categories, already at its own addresses.
+    entries: tuple | None = None
+    helpers: dict | None = None
+    categories: dict | None = None
 
     def at(self, address: int) -> int:
         """Where Diamond's `address` is in this game."""
@@ -300,16 +305,80 @@ PLATINUM_EU_ADDRESSES = {
 PLATINUM_EU = Game("platinum", "Pokemon - Platinum Version (Europe)", "8d15cd443d4e83e20493c79d3f9dc408c4f51ae0",
                    mt_index=PLATINUM_EU_ADDRESSES[MT_INDEX], addresses=PLATINUM_EU_ADDRESSES,
                    overlays={OVERLAY_5: 0x021D0D80, OVERLAY_6: 0x0223E140})
-GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU)}
+
+# ---- HeartGold / SoulSilver (EU, IPKE/IPGE revision 10). Their encounter code was rewritten
+# (notes/heartgold_soulsilver.md), so they bring their own entries; the overlay functions are
+# those of pret's pokeheartgold (src/field/encounter_check.c), whose rebuilt overlays are byte
+# for byte these dumps' overlays. ARM9 addresses come from tools/map_game.py (same instructions
+# as Diamond, or calls of such a match) and from the call order of the decompiled functions.
+# SoulSilver's copied functions are byte for byte HeartGold's, at the same addresses.
+HGSS_OVERLAY_2 = 2
+HGSS_OVERLAY_2_RAM = 0x02245B80
+HGSS_GENERATE_REGULAR = 0x02247B64     # FieldSystem_GenerateRegularEncounter: grass, surf, fishing, Rock Smash, Headbutt
+HGSS_GENERATE_SAFARI = 0x02247DA0
+HGSS_GENERATE_BUG_CONTEST = 0x02247ED8
+HGSS_GENERATE_SINGLE = 0x02247F30      # FieldSystem_GenerateSingleWildPokemon: scripted battles
+HGSS_CREATE = 0x02247A18               # generateWildNonShinyAndAddToParty: every wild Pokemon
+HGSS_WILD_NATURE = 0x02247854          # getWildMonNature (Synchronize)
+HGSS_ADD_TO_BATTLE = 0x0224855C        # addGeneratedMonToBattleSetupParty (held item, Unown form, party)
+HGSS_SLOT_ABILITY_CHECK = 0x02248150   # EncounterSlot_AbilityInfluenceOnSlotChoiceCheck (Magnet Pull, Static)
+HGSS_SLOT_TYPE_PICK = 0x022480C0       # chooseAbilityCoercedSlot
+HGSS_ENCOUNTER_PARAMS = 0x02248618     # EncounterGenState_Init: the lead's egg flag and ability, the save
+HGSS_ADDRESSES = {
+    RNG_STATE: 0x021D15A8,             # LCRNG_Next (0x0201FD44) loads 0x021D15A4 and uses [ptr, #4]
+    MT_STATE: 0x021D15AC, MT_INDEX: 0x0210F6CC,
+    LC_RANDOM: 0x0201FD44, MT_RANDOM: 0x0201FDB8, P_RANDOM: 0x0201FD68,
+    CREATE_MON: 0x0206DE38, CREATE_WITH_NATURE: 0x0206E108,
+    CREATE_WITH_GENDER_NATURE_LETTER: 0x0206E14C, GEN_PERSONALITY_BY_GENDER_NATURE: 0x0206E1EC,
+    GET_BOX_MON_DATA: 0x0206E640, GET_MON_BASE_STAT: 0x0206FBE8, GET_NATURE: 0x0206FE2C, CALC_SHINY: 0x02070068,
+    ALLOC_MON_ZEROED: 0x0206DD2C, ZERO_MON_DATA: 0x0206DCE4, GET_MON_DATA: 0x0206E540,
+    SET_MON_DATA: 0x0206EC40, HEAP_FREE: 0x0201AB0C,
+}
+_H = HGSS_ADDRESSES
+HGSS_ENTRIES = (
+    # Same opening as Diamond's wild entry: push {r4-r7,lr}; sub sp,#0x14; str r1,[sp,#0xc].
+    # Stack arguments: encounter type, battler, battle setup. Battler 3 is a double battle's second Pokemon.
+    Entry("wild", HGSS_GENERATE_REGULAR, HGSS_GENERATE_SAFARI, bytes.fromhex("f0b585b00391"), 0x14, 3, 4, "battler3",
+          {HGSS_CREATE: "create", HGSS_SLOT_ABILITY_CHECK: "slot_ability_check"}),
+    # (fieldSystem, species, level, shiny, battleSetup): a forced shiny (r3) is the game's own and left alone.
+    Entry("scripted", HGSS_GENERATE_SINGLE, 0x02247F9C, bytes.fromhex("f0b58bb0051c"), 0x14, 1, 4, "r3",
+          {HGSS_CREATE: "create", HGSS_ENCOUNTER_PARAMS: "encounter_params"}),
+)
+HGSS_HELPERS = {
+    "create": (HGSS_CREATE, HGSS_GENERATE_REGULAR, {
+        _H[ALLOC_MON_ZEROED]: "stub_alloc_mon", _H[ZERO_MON_DATA]: "stub_nothing", _H[GET_MON_BASE_STAT]: "stub_base_stat",
+        _H[GET_MON_DATA]: "stub_mon_data", HGSS_WILD_NATURE: "wild_nature",
+        _H[CREATE_WITH_GENDER_NATURE_LETTER]: "create_with_gender_nature_letter", _H[SET_MON_DATA]: "stub_set_mon_data",
+        HGSS_ADD_TO_BATTLE: "stub_add_to_battle", _H[HEAP_FREE]: "stub_nothing",
+        _H[CREATE_WITH_NATURE]: "fast_create_with_nature"}),
+    "wild_nature": (HGSS_WILD_NATURE, 0x022478A4, {_H[GET_MON_DATA]: "stub_mon_data"}),
+    "create_with_gender_nature_letter": (_H[CREATE_WITH_GENDER_NATURE_LETTER], _H[GEN_PERSONALITY_BY_GENDER_NATURE], {
+        _H[CREATE_MON]: "stub_create_mon", _H[GEN_PERSONALITY_BY_GENDER_NATURE]: "gen_personality"}),
+    "gen_personality": (_H[GEN_PERSONALITY_BY_GENDER_NATURE], 0x0206E21C, {_H[GET_MON_BASE_STAT]: "stub_base_stat"}),
+    "slot_ability_check": (HGSS_SLOT_ABILITY_CHECK, 0x022481EC, {HGSS_SLOT_TYPE_PICK: "slot_type_pick"}),
+    "slot_type_pick": (HGSS_SLOT_TYPE_PICK, HGSS_SLOT_ABILITY_CHECK, {_H[GET_MON_BASE_STAT]: "stub_base_stat"}),
+    "encounter_params": (HGSS_ENCOUNTER_PARAMS, 0x02248698, {_H[GET_MON_DATA]: "stub_mon_data"}),
+}
+HGSS_CATEGORIES = {"wild": ("wild",), "legendaries": ("scripted",)}
+_HGSS = dict(mt_index=HGSS_ADDRESSES[MT_INDEX], addresses=HGSS_ADDRESSES, overlays={HGSS_OVERLAY_2: HGSS_OVERLAY_2_RAM},
+             entries=HGSS_ENTRIES, helpers=HGSS_HELPERS, categories=HGSS_CATEGORIES)
+HEARTGOLD_EU = Game("heartgold", "Pokemon - HeartGold Version (Europe)", "eb47ab4ba0326ae842135f62c7ec68cf85c9785f", **_HGSS)
+SOULSILVER_EU = Game("soulsilver", "Pokemon - SoulSilver Version (Europe)", "27a25c23aa1c0ecabe48a30a004b96c9dbc97730", **_HGSS)
+
+GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU, HEARTGOLD_EU, SOULSILVER_EU)}
 GAMES_BY_KEY = {g.key: g for g in GAMES.values()}
 
 
 def entries_for(game: Game) -> tuple[Entry, ...]:
+    if game.entries is not None:
+        return game.entries
     return tuple(replace(e, start=game.at(e.start), end=game.at(e.end),
                          redirects={game.at(k): v for k, v in e.redirects.items()}) for e in ENTRIES)
 
 
 def helpers_for(game: Game) -> dict:
+    if game.helpers is not None:
+        return game.helpers
     return {n: (game.at(s), game.at(e), {game.at(k): v for k, v in r.items()}) for n, (s, e, r) in HELPERS.items()}
 
 
@@ -1067,17 +1136,21 @@ def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | 
         raise ValueError(f"unknown categories: {', '.join(sorted(unknown))}")
     if not categories:
         raise ValueError("choose at least one kind of Pokemon")
-    enabled = {name for category in categories for name in CATEGORIES[category]}
     game = GAMES.get(hashlib.sha1(clean).hexdigest())
     if game is None:
         raise ValueError("this dump is not one KiraPatch DS has been checked against")
+    game_categories = game.categories or CATEGORIES        # a category the game doesn't have is skipped
+    enabled = {name for category in categories if category in game_categories for name in game_categories[category]}
+    if not enabled:
+        raise ValueError("none of the chosen kinds of Pokemon exist in this game")
     rom = RomImage(clean)
     files = {overlay: rom.overlay_file_id(overlay) for overlay in game.overlays}
     for overlay, ram in game.overlays.items():
         if rom.u32(rom.u32(0x50) + 32 * overlay + 4) != ram:
             raise ValueError(f"overlay {overlay} does not load at {ram:#x}")
-    overlays = {overlay: bytearray(rom.file_data(file_id)) for overlay, file_id in files.items()}
-    arm9 = rom.arm9
+    compressed = {overlay for overlay in game.overlays if rom.u32(rom.u32(0x50) + 32 * overlay + 0x1C) >> 24 & 1}
+    overlays = {overlay: bytearray(rom.overlay_code(overlay)[1]) for overlay in game.overlays}
+    arm9 = rom.arm9_code
     frozen = {overlay: bytes(data) for overlay, data in overlays.items()}
     entries = entries_for(game)
     for e in entries:
@@ -1099,7 +1172,10 @@ def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | 
             at = arm9_offset + site - 0x02000000
             rom.data[at:at + 4] = bl
     for overlay, data in overlays.items():
-        rom.write_file(files[overlay], bytes(data))
+        if overlay in compressed:
+            rom.write_overlay(overlay, bytes(data))       # stored decompressed from now on
+        else:
+            rom.write_file(files[overlay], bytes(data))
     return rom.finalize(), hook
 
 

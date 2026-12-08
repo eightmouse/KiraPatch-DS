@@ -155,7 +155,7 @@ def needed() -> dict[str, int]:
     return out
 
 
-def build(target: str) -> dict[int, int]:
+def build(target: str, strict: bool = True) -> dict[int, int]:
     d, t = modules(RomImage(DIAMOND.read_bytes())), modules(RomImage(TARGETS[target].read_bytes()))
     amap: dict[int, int] = {}
     why: dict[int, str] = {}
@@ -194,7 +194,9 @@ def build(target: str) -> dict[int, int]:
                 add(a, b, f"pointer in {name}")
     if conflicts:
         raise SystemExit("conflicts:\n  " + "\n  ".join(conflicts))
-    missing = {k: v for k, v in needed().items() if v not in amap}
+    if not strict:                                   # what could be derived so far, for building a profile
+        return amap
+    missing ={k: v for k, v in needed().items() if v not in amap}
     if missing:
         raise SystemExit("not mapped:\n  " + "\n  ".join(f"{k} {v:#x}" for k, v in sorted(missing.items(), key=lambda kv: kv[1])))
     return {a: amap[a] for a in sorted(set(needed().values()))}

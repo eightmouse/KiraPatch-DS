@@ -155,6 +155,21 @@ class RomImage:
             data = blz_decompress(data[:flags & 0xFFFFFF] if flags & 0xFFFFFF else data)
         return ram, data
 
+    def write_overlay(self, overlay: int, code: bytes) -> None:
+        """Store an ARM9 overlay uncompressed. Same size: in place; otherwise at the end of the ROM."""
+        table = self.u32(_OVT9_OFFSET) + overlay * 32
+        file_id = self.u32(table + 0x18)
+        start, end = self.file_range(file_id)
+        if len(code) == end - start:
+            self.data[start:end] = code
+        else:
+            new_start = self._append(bytes(code))
+            fat = self.u32(_FAT_OFFSET) + 8 * file_id
+            self.set_u32(fat, new_start)
+            self.set_u32(fat + 4, new_start + len(code))
+            self.data[start:end] = b"\xFF" * (end - start)
+        self.set_u32(table + 0x1C, self.u32(table + 0x1C) & ~0x01FFFFFF)   # not compressed
+
     def file_count(self) -> int:
         return self.u32(_FAT_SIZE) // 8
 
@@ -238,14 +253,14 @@ class RomImage:
         if destination % 4 or len(payload) % 4:
             raise RomLayoutError("autoload blocks must be word aligned")
         arm9_start, arm9_size = self.u32(_ARM9_OFFSET), self.u32(_ARM9_SIZE)
-        arm9 = self.arm9
         footer = bytes(self.data[arm9_start + arm9_size:arm9_start + arm9_size + 12])
         if footer[:4] != NITROCODE[:4]:
             raise RomLayoutError("ARM9 footer not found after the ARM9 binary")
+        # A compressed ARM9 (HeartGold, SoulSilver) is written back decompressed, with its
+        # compressed flag cleared: the boot code then skips decompression and runs it as is.
+        arm9 = self.arm9_code
         params = read_module_params(arm9)
-        if params.compressed_static_end:
-            raise RomLayoutError("compressed ARM9 binaries are not supported")
-        if params.autoload_list_end != MAIN_RAM + arm9_size:
+        if params.autoload_list_end != MAIN_RAM + len(arm9):
             raise RomLayoutError("the autoload list is not at the end of ARM9")
         for block in read_autoload_blocks(arm9):
             if block.destination < destination + len(payload) and destination < block.destination + block.size + block.bss_size:
