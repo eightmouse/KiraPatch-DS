@@ -106,6 +106,11 @@ main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 8px 
 .tile.shine::after { animation: shine 1.1s .15s var(--ease) both; }
 @keyframes shine { to { left: 130%; } }
 .tile b { position: absolute; left: 10px; bottom: 6px; color: #fff; font-size: 22px; font-weight: 700; z-index: 1; }
+.tile .art { position: absolute; inset: 9px; z-index: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,.22)); }
+.tile .art svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.tile.has-art b { display: none; }
+.tile.shine .art { animation: artin .6s var(--spring) both; }
+@keyframes artin { from { opacity: 0; transform: scale(.7) rotate(-8deg); } to { opacity: 1; transform: none; } }
 .game h2 { font-size: 16px; margin: 0; font-weight: 650; }
 .game p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
 .facts { margin-top: 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 12.5px; }
@@ -131,18 +136,25 @@ main { display: grid; grid-template-columns: 330px 1fr; gap: 16px; padding: 8px 
 
 /* Odds */
 .odds-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.readout { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; display: inline-block; transition: transform .25s var(--spring); }
+.readout { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; display: inline-block; isolation: isolate; transition: transform .25s var(--spring); }
 .readout.pop { transform: scale(1.05); }
-/* "Always" (1 in 1): a shiny sheen and a few twinkles. */
+/* "Always" (1 in 1): plays once when you get there: a sheen sweep, a soft glow, a burst of twinkles. */
 .readout .always { position: relative; display: inline-block;
   background: linear-gradient(100deg, var(--text) 0%, var(--text) 38%, #ffffff 46%, #f2c94c 50%, var(--accent) 54%, var(--text) 62%, var(--text) 100%);
-  background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: sheen 2.6s var(--ease) infinite; }
-@keyframes sheen { 0% { background-position: 100% 0; } 60%, 100% { background-position: 0% 0; } }
-.readout .always .tw { position: absolute; width: 12px; height: 12px; pointer-events: none; opacity: 0; animation: twinkle 2.6s ease-in-out infinite; }
-.readout .always .tw svg { width: 100%; height: 100%; fill: #f2c94c; }
-.readout .always .tw:nth-child(2) svg { fill: var(--accent); }
-@keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.3) rotate(0deg); } 50% { opacity: 1; transform: scale(1) rotate(90deg); } }
+  background-size: 260% 100%; background-position: 0% 0; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: sheen 1.3s .05s var(--ease) both; }
+@keyframes sheen { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+.readout .always::before { content: ""; position: absolute; inset: -30% -20%; z-index: -1; pointer-events: none; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, #f2c94c 38%, transparent), color-mix(in srgb, var(--accent) 18%, transparent) 55%, transparent);
+  opacity: 0; animation: glow 1.6s .1s ease-out both; }
+@keyframes glow { 0% { opacity: 0; transform: scale(.6); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
+.readout .always .tw { position: absolute; width: var(--s); height: var(--s); margin: calc(var(--s) / -2); pointer-events: none; opacity: 0;
+  animation: twinkle 1s var(--d) cubic-bezier(.2,.8,.3,1) both; }
+.readout .always .tw svg { width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 3px var(--c)); }
+@keyframes twinkle {
+  0% { opacity: 0; transform: translate(0, 0) scale(.1) rotate(0deg); }
+  35% { opacity: 1; transform: translate(calc(var(--dx) * .6), calc(var(--dy) * .6)) scale(1.15) rotate(70deg); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3) rotate(160deg); } }
 .readout small { font-size: 18px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-right: 4px; }
 .explain { color: var(--muted); font-size: 12.5px; text-align: right; }
 .explain b { color: var(--text); font-weight: 600; }
@@ -302,7 +314,7 @@ body.browser .mock { display: flex; }
         </div>
         <div id="romLoaded" class="hidden">
           <div class="game">
-            <div class="tile" id="tile"><b id="tileLetter">D</b></div>
+            <div class="tile" id="tile"><span class="art" id="tileArt"></span><b id="tileLetter">D</b></div>
             <div>
               <h2 id="gameTitle"></h2>
               <p id="gameDetail"></p>
@@ -396,7 +408,7 @@ body.browser .mock { display: flex; }
         Create patched ROM
       </button>
     </div>
-    <div class="legal"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Every shiny is made by the game's own code, from a point it could reach itself: legal in PKHeX by design.</div>
+    <div class="legal"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Every shiny is made by the game's own code, from a point it could reach itself.</div>
   </footer>
 </div>
 
@@ -431,12 +443,17 @@ ODDS.forEach((n, i) => {           // labels sit exactly under the thumb's stops
   t.onclick = () => { slider.value = i; showOdds(); };
   $('ticks').appendChild(t);
 });
+// Twinkles around "Always": [left %, top %, size px, drift x, drift y, delay s, colour]
+const ALWAYS_TWINKLES = [
+  [-4, 10, 14, -8, -8, .30, '#f2c94c'], [22, -18, 9, -2, -10, .45, '#ffffff'], [55, -22, 12, 4, -10, .38, 'var(--accent)'],
+  [92, -8, 10, 8, -8, .55, '#f2c94c'], [104, 48, 13, 10, 0, .42, '#ffffff'], [80, 108, 9, 6, 8, .62, 'var(--accent)'],
+  [40, 112, 11, -2, 10, .50, '#f2c94c'], [6, 92, 8, -8, 6, .68, '#ffffff'],
+];
 function readoutHTML(n) {
   if (n > 1) return '<small>1 in</small>' + n;
-  return '<span class="always">Always'
-    + '<i class="tw" style="left:-9px;top:-6px;animation-delay:.2s">' + TWINKLE + '</i>'
-    + '<i class="tw" style="right:-12px;top:2px;width:9px;height:9px;animation-delay:1.1s">' + TWINKLE + '</i>'
-    + '<i class="tw" style="left:46%;bottom:-8px;width:8px;height:8px;animation-delay:1.8s">' + TWINKLE + '</i></span>';
+  const tw = reduced ? '' : ALWAYS_TWINKLES.map(([x, y, sz, dx, dy, d, c]) =>
+    `<i class="tw" style="left:${x}%;top:${y}%;--s:${sz}px;--dx:${dx}px;--dy:${dy}px;--d:${d}s;--c:${c}">${TWINKLE}</i>`).join('');
+  return '<span class="always">Always' + tw + '</span>';
 }
 function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as 2 -> 16
   const from = shown, t0 = performance.now(), dur = 260;
@@ -489,6 +506,26 @@ function savePrefs() {
   if (api && ready) api.set_prefs({ theme: document.documentElement.dataset.theme, odds: odds(), categories: categories() });
 }
 
+// Game tiles: small original emblems (no official art), white on the tile's own colours.
+const FEATHER = '<path d="M35 7C24 9 15 17 13 30l-2 9 3-2c2-5 5-8 9-10-2 0-4 0-6 .5 3-3 7-5 11-6.5-2.5-.6-5-.3-7 .2C26 18 31 13 35 7z" fill="#fff" fill-opacity=".92"/>'
+  + '<path d="M31 12C24 18 17 27 12 38" stroke="rgba(0,0,0,.25)" stroke-width="1.2" fill="none" stroke-linecap="round"/>';
+const EMBLEMS = {
+  D: '<svg viewBox="0 0 48 48"><path d="M14 13h20l8 10-18 18L6 23z" fill="#fff" fill-opacity=".2" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>'
+    + '<path d="M14 13h20l-5 10H19z" fill="#fff" fill-opacity=".45"/><path d="M24 41l-5-18h10z" fill="#fff" fill-opacity=".3"/>'
+    + '<path d="M6 23h36M14 13l5 10 5-10 5 10 5-10M19 23l5 18 5-18" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round" stroke-opacity=".9"/></svg>',
+  P: '<svg viewBox="0 0 48 48"><defs><radialGradient id="kpPearl" cx=".36" cy=".32" r=".8">'
+    + '<stop offset="0" stop-color="#fff"/><stop offset=".5" stop-color="#fff4f9"/><stop offset="1" stop-color="#eab3cc"/></radialGradient></defs>'
+    + '<circle cx="24" cy="25" r="14" fill="url(#kpPearl)"/>'
+    + '<ellipse cx="18.5" cy="19" rx="4.4" ry="2.6" fill="#fff" transform="rotate(-38 18.5 19)"/>'
+    + '<path d="M38 7l1.3 3.7L43 12l-3.7 1.3L38 17l-1.3-3.7L33 12l3.7-1.3z" fill="#fff"/></svg>',
+  Pt: '<svg viewBox="0 0 48 48"><path d="M24 6l16 9v18l-16 9-16-9V15z" fill="#fff" fill-opacity=".18" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>'
+    + '<path d="M24 6l16 9-16 9-16-9z" fill="#fff" fill-opacity=".55"/><path d="M40 15v18l-16 9V24z" fill="#fff" fill-opacity=".12"/>'
+    + '<path d="M8 15l16 9 16-9M24 24v18" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/>'
+    + '<path d="M41 3l1.1 3.1L45 7l-2.9 1.1L41 11l-1.1-2.9L37 7l2.9-.9z" fill="#fff"/></svg>',
+  HG: '<svg viewBox="0 0 48 48">' + FEATHER + '</svg>',
+  SS: '<svg viewBox="0 0 48 48"><g transform="translate(48 0) scale(-1 1)">' + FEATHER + '</g></svg>',
+};
+
 // ---------------------------------------------------------------- the game card
 function showRom(item) {
   rom = item; customOutput = false;
@@ -503,6 +540,8 @@ function showRom(item) {
     const [a, b, c] = item.colors;
     $('tile').style.background = `linear-gradient(145deg, ${a}, ${b} 55%, ${c})`;
     $('tileLetter').textContent = item.letter;
+    $('tileArt').innerHTML = EMBLEMS[item.letter] || '';
+    $('tile').classList.toggle('has-art', !!EMBLEMS[item.letter]);
     $('okRow').classList.toggle('hidden', !item.supported);
     $('badRow').classList.toggle('hidden', item.supported);
     $('badMessage').textContent = item.message;

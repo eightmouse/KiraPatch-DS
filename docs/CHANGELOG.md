@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **0.11.1:** game emblems on the tile, a one-time sparkle on "Always", a shorter footer. [Notes](RELEASE_NOTES_0.11.1.md)
 - **0.11.0:** the patcher app (preview): odds from 1 in 4096 to Always, six switches for what they apply to, original ROM never changed. [Notes](RELEASE_NOTES_0.11.0.md)
 - **0.10.0:** Pearl and Platinum (EU), same coverage as Diamond; scripted battles no longer pause at high odds. [Notes](RELEASE_NOTES_0.10.0.md)
 - **0.9.0:** 4.5x faster search: pause-free at every odds, 1 in 1 included. [Notes](RELEASE_NOTES_0.9.0.md)
