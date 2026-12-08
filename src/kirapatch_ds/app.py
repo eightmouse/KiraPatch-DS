@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import __version__
 from . import diamond_wild as dw
+from .banner import icon_png
 
 APP_NAME = "KiraPatch DS"
 WINDOW_BG = {"light": "#FFFFFF", "dark": "#141417"}
@@ -81,7 +82,7 @@ def default_output(rom: Path, odds: int) -> Path:
 def inspect_rom(path: Path) -> dict:
     """Describe a file for the Game card. Never raises."""
     item = {"path": str(path), "file": path.name, "supported": False, "title": path.name, "detail": "",
-            "letter": "?", "colors": ("#8a8a93", "#6a6a73", "#4a4a52"), "sha1": "", "size": "", "message": ""}
+            "letter": "?", "colors": ("#8a8a93", "#6a6a73", "#4a4a52"), "sha1": "", "size": "", "message": "", "icon": ""}
     try:
         size = path.stat().st_size
         item["size"] = f"{size / 1024 / 1024:.0f} MB"
@@ -93,6 +94,9 @@ def inspect_rom(path: Path) -> dict:
         item["message"] = f"Couldn't read this file ({error.strerror or error})."
         return item
     code = data[0x0C:0x10].decode("ascii", "replace")
+    icon = icon_png(data)              # the game's own menu icon, from the user's dump
+    if icon:
+        item["icon"] = "data:image/png;base64," + base64.b64encode(icon).decode("ascii")
     revision = data[0x1E]
     sha1 = hashlib.sha1(data).hexdigest()
     item["sha1"] = f"{sha1[:12]}…{sha1[-8:]}"

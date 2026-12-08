@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.11.1** is the current version: a preview of the patcher app. In Diamond, Pearl and Platinum, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
+> **0.11.2** is the current version: a preview of the patcher app. In Diamond, Pearl and Platinum, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
 
 ## What's New
 
-**0.11.1:** polish for the patcher app: an emblem for each game, a one-time sparkle on "Always", and a shorter footer. The app itself arrived in 0.11.0: drop in your ROM, pick the odds (1 in 4096 up to Always) and which Pokemon they apply to, and get a patched copy; the original is never changed. [Notes](docs/RELEASE_NOTES_0.11.1.md)
+**0.11.2:** the game tile shows the game's real icon, the one your DS menu shows, read straight from your own ROM. The patcher app arrived in 0.11.0: drop in your ROM, pick the odds (1 in 4096 up to Always) and which Pokemon they apply to, and get a patched copy; the original is never changed. [Notes](docs/RELEASE_NOTES_0.11.2.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
