@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.9.0** is the current version: a test build. Every Pokemon Diamond makes for you (wild, legendary, starters, gifts and eggs) can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. There's no patcher app yet, so don't use it for a real playthrough. See [What's New](#whats-new).
+> **0.10.0** is the current version: a test build. In Diamond, Pearl and Platinum, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can now be made shiny the KiraPatch way, in a test ROM built from the developer tools. There's no patcher app yet, so don't use it for a real playthrough. See [What's New](#whats-new).
 
 ## What's New
 
-**0.9.0:** the search is 4.5 times faster: no pauses before battles at any odds, 1 in 1 included. [Notes](docs/RELEASE_NOTES_0.9.0.md)
+**0.10.0:** Pearl and Platinum work too, with the same coverage as Diamond, confirmed on the test bench and in melonDS. Scripted battles (the first battle, legendaries) no longer pause at very high odds. [Notes](docs/RELEASE_NOTES_0.10.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -27,8 +27,8 @@ So the patch never changes the game's shiny check and never adds random rolls in
 | Game | Dumps I have | Patch |
 |---|---|---|
 | Pokemon - Diamond (EU) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): test build, shinies legal in PKHeX |
-| Pokemon - Pearl (EU) Rev 5 | yes | not started |
-| Pokemon - Platinum (EU) | yes | not started |
+| Pokemon - Pearl (EU) Rev 5 | yes | same as Diamond: test build, checked on the bench and in melonDS |
+| Pokemon - Platinum (EU) | yes | same as Diamond: test build, checked on the bench and in melonDS |
 | Pokemon - HeartGold / SoulSilver (EU) | yes | not started |
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
@@ -38,7 +38,7 @@ The `patch` command still builds the experimental patch from 0.2.0. That patch r
 **Coming next:**
 
 - 1.0: the patcher app
-- then Pearl, Platinum and HeartGold / SoulSilver
+- then HeartGold / SoulSilver
 
 ## Usage
 
@@ -53,7 +53,7 @@ python kirapatch_ds.py analyze "<rom>"           # code analysis (Diamond is the
 python kirapatch_ds.py patch "<rom>" --odds 64   # experimental Diamond test ROM (research only)
 ```
 
-To build the wild-hook test ROM (Diamond EU Rev 5, found in `.nds/` by checksum) into `.work/diamond_test.nds`:
+To build a test ROM with the hook (Diamond by default, found in `.nds/` by checksum; `--rom` for Pearl or Platinum) into `.work/diamond_test.nds`:
 
 ```powershell
 python tools/build_wild_test.py --odds 64
@@ -67,7 +67,8 @@ python tools/build_wild_test.py --odds 64
 - `tools/build_wild_test.py`: Diamond test ROM with the wild shiny hook (`--odds N`)
 - `tools/check_wild_hook.py`: checks the wild hook against the unpatched game on the CPU harness
 - `tools/check_wild_entries.py`: the same for the Poke Radar, honey trees, scripted battles and gifts
-- `tools/check_eggs.py`: the same for daycare and gift eggs
+- `tools/check_eggs.py`: the same for daycare and gift eggs (all checks take `--game diamond|pearl|platinum`)
+- `tools/map_game.py`: derives another game's addresses from Diamond's, refusing gaps and contradictions
 - `tools/pkhex_check_save.py`: checks every Pokemon in a save with PKHeX.Core, headless and read-only
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)

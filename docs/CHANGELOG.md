@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **0.10.0:** Pearl and Platinum (EU), same coverage as Diamond; scripted battles no longer pause at high odds. [Notes](RELEASE_NOTES_0.10.0.md)
 - **0.9.0:** 4.5x faster search: pause-free at every odds, 1 in 1 included. [Notes](RELEASE_NOTES_0.9.0.md)
 - **0.8.0:** daycare eggs (Everstone, Masuda) and gift eggs; shiny eggs from melonDS are legal in PKHeX. [Notes](RELEASE_NOTES_0.8.0.md)
 - **0.7.0:** starters and gift Pokemon (Eevee, fossils); a shiny starter from melonDS is legal in PKHeX. [Notes](RELEASE_NOTES_0.7.0.md)

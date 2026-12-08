@@ -486,3 +486,5 @@ melonDS, new games at 1/2 (the 1/8 runs were too few resets to judge):
 Fix: the builder is copied for the dry runs (`encounter_params`), with `GetMonData` sent through the same per-search read cache as the daycare parents (`stub_mon_data`; the cache is now cleared at the start of every search, not only daycare ones). The lead can't change during one search. Result at 1/2: scripted median 2.2M (max 3.8M), honey median 3.5M (max 4.4M).
 
 While extending Pearl's moved range to cover the builder, its end bound (`0x0223D354`) was first left exclusive, so Pearl's copy of the builder came out 12 bytes short. The harness crashed on it at once. `tests/test_game_profiles.py` now checks that every copied function keeps its size in every game.
+
+melonDS, 1/2 builds with the cached lead data: **Pearl**, several starter resets with no freeze before the first battle any more. **Platinum**, 7 shiny of 10 wild encounters. Pearl and Platinum are confirmed on the emulator: starters, Pearl's first-battle Starly, and Platinum's wild Pokemon. No PKHeX check on Pearl/Platinum Pokemon yet (none caught; the user will edit saves for later tests).

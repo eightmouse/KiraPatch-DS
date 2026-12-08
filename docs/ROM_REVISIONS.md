@@ -16,9 +16,9 @@ Two things to keep in mind:
 
 | No-Intro name | Serial | Header `0x1E` | CRC32 | MD5 | SHA-1 | No-Intro check | Patch support |
 |---|---|---|---|---|---|---|---|
-| Pokemon - Diamond Version (Europe) (Rev 5) | ADAE | 13 | `DCF7050B` | `ca7620b92665a2565b5c1831f5f66ec0` | `66d2fbfb0dbc1f86a3d726971196989b950092bc` | CRC32 and MD5 match | experimental |
-| Pokemon - Pearl Version (Europe) (Rev 5) | APAE | 13 | `BA6D0397` | `a80caf9df272106fd36c56efefb3eb98` | `b5652db288c75417de159d93d297689c885dbbd1` | not yet | no |
-| Pokemon - Platinum Version (Europe) | CPUE | 10 | `71ACA63A` | `5159324028bff42bf5efdb03ebc8b051` | `8d15cd443d4e83e20493c79d3f9dc408c4f51ae0` | not yet | no |
+| Pokemon - Diamond Version (Europe) (Rev 5) | ADAE | 13 | `DCF7050B` | `ca7620b92665a2565b5c1831f5f66ec0` | `66d2fbfb0dbc1f86a3d726971196989b950092bc` | CRC32 and MD5 match | test build |
+| Pokemon - Pearl Version (Europe) (Rev 5) | APAE | 13 | `BA6D0397` | `a80caf9df272106fd36c56efefb3eb98` | `b5652db288c75417de159d93d297689c885dbbd1` | not yet | test build |
+| Pokemon - Platinum Version (Europe) | CPUE | 10 | `71ACA63A` | `5159324028bff42bf5efdb03ebc8b051` | `8d15cd443d4e83e20493c79d3f9dc408c4f51ae0` | not yet | test build |
 | Pokemon - HeartGold Version (Europe) | IPKE | 10 | `B64A5EFB` | `80c1024a03aa2c1e3d66ba168db97739` | `eb47ab4ba0326ae842135f62c7ec68cf85c9785f` | CRC32 matches | no |
 | Pokemon - SoulSilver Version (Europe) | IPGE | 10 | `968CDE08` | `706a77bb5183a22b8436a46e38f2dd32` | `27a25c23aa1c0ecabe48a30a004b96c9dbc97730` | not yet | no |
 
