@@ -324,6 +324,7 @@ HGSS_ADD_TO_BATTLE = 0x0224855C        # addGeneratedMonToBattleSetupParty (held
 HGSS_SLOT_ABILITY_CHECK = 0x02248150   # EncounterSlot_AbilityInfluenceOnSlotChoiceCheck (Magnet Pull, Static)
 HGSS_SLOT_TYPE_PICK = 0x022480C0       # chooseAbilityCoercedSlot
 HGSS_ENCOUNTER_PARAMS = 0x02248618     # EncounterGenState_Init: the lead's egg flag and ability, the save
+HGSS_ABILITY_SUPPRESS = 0x022481EC     # DoesAbilitySuppressEncounter (Intimidate, Keen Eye): reads the lead's level
 HGSS_ADDRESSES = {
     RNG_STATE: 0x021D15A8,             # LCRNG_Next (0x0201FD44) loads 0x021D15A4 and uses [ptr, #4]
     MT_STATE: 0x021D15AC, MT_INDEX: 0x0210F6CC,
@@ -339,7 +340,8 @@ HGSS_ENTRIES = (
     # Same opening as Diamond's wild entry: push {r4-r7,lr}; sub sp,#0x14; str r1,[sp,#0xc].
     # Stack arguments: encounter type, battler, battle setup. Battler 3 is a double battle's second Pokemon.
     Entry("wild", HGSS_GENERATE_REGULAR, HGSS_GENERATE_SAFARI, bytes.fromhex("f0b585b00391"), 0x14, 3, 4, "battler3",
-          {HGSS_CREATE: "create", HGSS_SLOT_ABILITY_CHECK: "slot_ability_check"}),
+          {HGSS_CREATE: "create", HGSS_SLOT_ABILITY_CHECK: "slot_ability_check",
+           HGSS_ABILITY_SUPPRESS: "ability_suppress"}),
     # (fieldSystem, species, level, shiny, battleSetup): a forced shiny (r3) is the game's own and left alone.
     Entry("scripted", HGSS_GENERATE_SINGLE, 0x02247F9C, bytes.fromhex("f0b58bb0051c"), 0x14, 1, 4, "r3",
           {HGSS_CREATE: "create", HGSS_ENCOUNTER_PARAMS: "encounter_params"}),
@@ -358,6 +360,8 @@ HGSS_HELPERS = {
     "slot_ability_check": (HGSS_SLOT_ABILITY_CHECK, 0x022481EC, {HGSS_SLOT_TYPE_PICK: "slot_type_pick"}),
     "slot_type_pick": (HGSS_SLOT_TYPE_PICK, HGSS_SLOT_ABILITY_CHECK, {_H[GET_MON_BASE_STAT]: "stub_base_stat"}),
     "encounter_params": (HGSS_ENCOUNTER_PARAMS, 0x02248698, {_H[GET_MON_DATA]: "stub_mon_data"}),
+    # The lead's level, read once per search instead of decrypting the lead on every dry run.
+    "ability_suppress": (HGSS_ABILITY_SUPPRESS, 0x02248244, {_H[GET_MON_DATA]: "stub_mon_data"}),
 }
 HGSS_CATEGORIES = {"wild": ("wild",), "legendaries": ("scripted",)}
 _HGSS = dict(mt_index=HGSS_ADDRESSES[MT_INDEX], addresses=HGSS_ADDRESSES, overlays={HGSS_OVERLAY_2: HGSS_OVERLAY_2_RAM},

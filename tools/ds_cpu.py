@@ -162,7 +162,36 @@ def _platinum() -> GameSymbols:
     return dataclasses.replace(DIAMOND_EU_REV5, name=PLATINUM_EU.name, sha1=PLATINUM_EU.sha1, **fields)
 
 
-SYMBOLS = {'diamond': DIAMOND_EU_REV5, 'pearl': PEARL_EU_REV5, 'platinum': _platinum()}
+# HeartGold / SoulSilver: ARM9 from tools/map_game.py (FS functions through the file loaders'
+# calls), overlay 2 from pret's pokeheartgold (src/field/encounter_check.c). The three wild_*
+# fields name HG/SS's own functions (Diamond's generate_wild() doesn't apply to them).
+HEARTGOLD_EU = GameSymbols(
+    name='Pokemon - HeartGold Version (Europe)',
+    sha1='eb47ab4ba0326ae842135f62c7ec68cf85c9785f',
+    overlays=(2,),
+    rng_state=0x021D15A8,
+    lc_random=0x0201FD44,
+    fs_init_file=0x020D7F98,
+    fs_open_file=0x020D8278,
+    fs_seek_file=0x020D83DC,
+    fs_read_file=0x020D83CC,
+    fs_close_file=0x020D82C0,
+    heap_alloc=0x0201AA8C,
+    heap_alloc_at_end=0x0201AACC,
+    heap_free=0x0201AB0C,
+    assert_fail=0x0202551C,
+    create_mon=0x0206DE38,
+    create_box_mon=0x0206DED0,
+    create_mon_with_nature=0x0206E108,
+    wild_create_mon=0x02247A18,     # generateWildNonShinyAndAddToParty
+    wild_encounter=0x02247B64,      # FieldSystem_GenerateRegularEncounter
+    add_wild_to_battle=0x0224855C,  # addGeneratedMonToBattleSetupParty
+)
+SOULSILVER_EU = dataclasses.replace(HEARTGOLD_EU, name='Pokemon - SoulSilver Version (Europe)',
+                                    sha1='27a25c23aa1c0ecabe48a30a004b96c9dbc97730')
+
+SYMBOLS = {'diamond': DIAMOND_EU_REV5, 'pearl': PEARL_EU_REV5, 'platinum': _platinum(),
+           'heartgold': HEARTGOLD_EU, 'soulsilver': SOULSILVER_EU}
 
 
 def find_rom(symbols: GameSymbols = DIAMOND_EU_REV5) -> Path:
@@ -319,37 +348,29 @@ class DsCpu:
     # Memory image ---------------------------------------------------------
 
     def _build_image(self) -> list[tuple[int, bytes]]:
-        rom = self.rom
-        arm9_off, _entry, arm9_ram, arm9_size = struct.unpack_from('<IIII', rom, 0x20)
-        arm9 = rom[arm9_off:arm9_off + arm9_size]
-        if arm9_ram != MAIN_RAM:
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / 'src'))
+        from kirapatch_ds.rom_layout import RomImage, read_module_params
+        image_rom = RomImage(self.rom)
+        if struct.unpack_from('<I', self.rom, 0x28)[0] != MAIN_RAM:
             raise DsCpuError('unexpected ARM9 load address')
-        marker = arm9.find(struct.pack('<II', 0xDEC00621, 0x2106C0DE))
-        if marker < 0:
-            raise DsCpuError('ARM9 module parameters not found')
-        list_start, list_end, autoload_src, bss_start, bss_end, compressed_end = struct.unpack_from(
-            '<6I', arm9, marker - 0x1C)
-        if compressed_end:
-            raise DsCpuError('compressed ARM9 is not supported yet')
+        arm9 = image_rom.arm9_code            # decompressed if the game compresses it (HeartGold, SoulSilver)
+        params = read_module_params(arm9)
         image = [(MAIN_RAM, arm9)]
-        src = autoload_src
-        for entry in range(list_start, list_end, 12):
+        src = params.autoload_start
+        for entry in range(params.autoload_list_start, params.autoload_list_end, 12):
             dest, size, bss = struct.unpack_from('<III', arm9, entry - MAIN_RAM)
             image.append((dest, arm9[src - MAIN_RAM:src - MAIN_RAM + size] + bytes(bss)))
             src += size
-        image.append((bss_start, bytes(bss_end - bss_start)))
+        image.append((params.static_bss_start, bytes(params.static_bss_end - params.static_bss_start)))
 
-        ovt_off, ovt_size = struct.unpack_from('<II', rom, 0x50)
-        fat_off = struct.unpack_from('<I', rom, 0x48)[0]
+        ovt_off, ovt_size = struct.unpack_from('<II', self.rom, 0x50)
         for index in self.sym.overlays:
             if index * 32 >= ovt_size:
                 raise DsCpuError(f'overlay {index} not in table')
-            _id, ram, ram_size, bss_size, _si, _se, file_id, flags = struct.unpack_from(
-                '<8I', rom, ovt_off + index * 32)
-            if flags & 0x01000000:
-                raise DsCpuError(f'overlay {index} is compressed; not supported yet')
-            start, end = struct.unpack_from('<II', rom, fat_off + 8 * file_id)
-            image.append((ram, rom[start:end] + bytes(ram_size - (end - start)) + bytes(bss_size)))
+            _id, ram, ram_size, bss_size = struct.unpack_from('<4I', self.rom, ovt_off + index * 32)
+            _ram, code = image_rom.overlay_code(index)
+            image.append((ram, code + bytes(ram_size - len(code)) + bytes(bss_size)))
         return image
 
     def reset_ram(self) -> None:

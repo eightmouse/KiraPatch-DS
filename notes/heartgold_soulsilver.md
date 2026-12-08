@@ -26,3 +26,17 @@ Every wild Pokemon goes through **`generateWildNonShinyAndAddToParty`** (nature 
 - Gifts: `GiveMon` / `GiveEgg` in `src/script_pokemon_util.c`. Daycare eggs: `src/daycare.c` (MT, Masuda check `Save_Daycare_MasudaCheck`).
 - Roamers: the PID is made once, when the roamer is created (`src/field_roamer.c`, `CreateMon(..., OT_ID_PRESET, PlayerProfile_GetTrainerID_VisibleHalf)`), and reused for every encounter (`initRoamingWildmon`). It is created against the visible trainer ID only; check how that interacts with the shiny check before hooking.
 - Leave alone: Pal Park (`Task_PalParkEncounter`), Pokewalker, in-game trades (`npc_trade.c`), Mystery Gift.
+
+## The hook (first version)
+
+`diamond_wild.py` HGSS profile: entries `wild` (FieldSystem_GenerateRegularEncounter, battler 3 skipped) and `scripted` (FieldSystem_GenerateSingleWildPokemon, forced shiny skipped). Copies: the creation function, Synchronize nature, Cute Charm creation and its PID helper, the Magnet Pull/Static slot pick, EncounterGenState_Init and DoesAbilitySuppressEncounter, the last two with `GetMonData` sent to the per-search cache (Intimidate/Keen Eye decrypted the lead on every dry run: 66M instructions at 1/2, now 2.3M).
+
+Free RAM: the HG/SS heaps (`0xD200 + 0x23600 + 0x10 + 0x11D000`, `src/system.c`) start after the highest overlay (`0x0226EC40`) and end about `0x023BC550`, so the hook block (`0x023C8000`) is clear by about 47 KB (Diamond: 175 KB).
+
+Bench (`tools/check_hgss.py`, both games, 1/16 and 1/2): grass, surfing, fishing, Rock Smash, Headbutt, Synchronize, Cute Charm, Static, Hustle, repel, Intimidate, the second Pokemon of a double battle (left alone), scripted battles, the Red Gyarados (left alone): every Pokemon byte-identical to the unpatched game from the committed state, creation code run once. An exhaustive replay of the hook's candidate list (60 encounters) agrees with the hook's commit every time. Cost of a full search at 1/2: about 5M instructions; Static/Magnet Pull leads up to about 17M (the base-stat cache's linear scan; shared with D/P/Pt, a follow-up).
+
+Shiny rate note: the unpatched game's own rate per encounter is a little under 1/8192 (Method 1 with the nature loop: about 1/8473 for the test trainer ID), and a Cute Charm lead's gender-locked PIDs are almost never shiny, so the bench's 1/8192-based expectation runs a few percent high for every game.
+
+Melon: the 1/2 test ROM boots through the intro (decompressed ARM9 plus the uncompressed overlay 2).
+
+Not yet hooked: Safari Zone, Bug-Catching Contest (their perfect-IV loop needs the dry run to know the IVs), gifts, eggs, roamers.
