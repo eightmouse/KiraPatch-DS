@@ -240,6 +240,71 @@ def apply_title_bar(window, theme: str) -> None:
         pass
 
 
+ASPECT = (16, 9)
+DESIGN_WIDTH = 1280          # the page is laid out for 1280x720 and scaled to the window
+_aspect_hooks: dict[int, tuple] = {}   # hwnd -> (new wndproc, old wndproc); kept alive here
+
+
+def lock_aspect(window) -> None:
+    """Keep the window's client area at 16:9 while resizing, and give it a first size that fits the screen."""
+    if window is None or sys.platform != "win32":
+        return
+    try:
+        from ctypes import wintypes as wt
+        user32 = ctypes.windll.user32
+        hwnd = window.native.Handle.ToInt32()
+        if hwnd in _aspect_hooks:
+            return
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        user32.CallWindowProcW.restype = LRESULT
+        user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_void_p]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        wide, tall = ASPECT
+
+        def frame() -> tuple[int, int]:
+            outer, inner = wt.RECT(), wt.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(outer))
+            user32.GetClientRect(hwnd, ctypes.byref(inner))
+            return (outer.right - outer.left) - inner.right, (outer.bottom - outer.top) - inner.bottom
+
+        def proc(h, msg, wparam, lparam):
+            if msg == 0x0214:                                   # WM_SIZING: fix the rect being dragged
+                rect = ctypes.cast(lparam, ctypes.POINTER(wt.RECT)).contents
+                fw, fh = frame()
+                if wparam in (3, 6):                            # top or bottom edge: width follows height
+                    height = rect.bottom - rect.top - fh
+                    rect.right = rect.left + round(height * wide / tall) + fw
+                else:                                           # sides and corners: height follows width
+                    width = rect.right - rect.left - fw
+                    height = round(width * tall / wide) + fh
+                    if wparam in (4, 5):                        # top corners move the top
+                        rect.top = rect.bottom - height
+                    else:
+                        rect.bottom = rect.top + height
+                return 1
+            return user32.CallWindowProcW(old, h, msg, wparam, lparam)
+
+        new = WNDPROC(proc)
+        old = user32.SetWindowLongPtrW(hwnd, -4, ctypes.cast(new, ctypes.c_void_p))   # GWLP_WNDPROC
+        _aspect_hooks[hwnd] = (new, old)
+
+        # First size: 1280x720 at 100% scaling, smaller if the screen needs it; centred in the work area.
+        scale = user32.GetDpiForWindow(hwnd) / 96 if hasattr(user32, "GetDpiForWindow") else 1.0
+        area = wt.RECT()
+        user32.SystemParametersInfoW(48, 0, ctypes.byref(area), 0)   # SPI_GETWORKAREA
+        fw, fh = frame()
+        aw, ah = area.right - area.left, area.bottom - area.top
+        width = int(min(DESIGN_WIDTH * scale, aw * 0.9 - fw, (ah * 0.9 - fh) * wide / tall))
+        height = round(width * tall / wide)
+        x = area.left + (aw - width - fw) // 2
+        y = area.top + (ah - height - fh) // 2
+        user32.SetWindowPos(hwnd, 0, x, y, width + fw, height + fh, 0x0004)          # SWP_NOZORDER
+    except Exception:
+        pass
+
+
 def on_loaded(window, api: Api) -> None:
     from webview.dom import DOMEventHandler
 
@@ -254,6 +319,7 @@ def on_loaded(window, api: Api) -> None:
     theme = api._settings.get("theme")
     if theme:
         apply_title_bar(window, theme)
+    lock_aspect(window)
 
 
 def main() -> int:
@@ -263,7 +329,7 @@ def main() -> int:
     theme = api._settings.get("theme", "dark")
     window = webview.create_window(
         APP_NAME, url=str(resource_path("ui", "index.html")), js_api=api,
-        width=1000, height=740, min_size=(900, 640), background_color=WINDOW_BG.get(theme, WINDOW_BG["dark"]))
+        width=1280, height=760, min_size=(960, 480), background_color=WINDOW_BG.get(theme, WINDOW_BG["dark"]))
     api._window = window
     window.events.loaded += lambda: on_loaded(window, api)
     webview.start(private_mode=True)
