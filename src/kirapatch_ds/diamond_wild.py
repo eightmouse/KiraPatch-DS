@@ -121,6 +121,8 @@ GET_NATURE = 0x02068884           # GetNatureFromPersonality: pid % 25 through t
 EGG_PARENT = 0x021EC8A8           # overlay 5: which parent passes its nature (Everstone, a 50% LCRNG roll)
 GET_BOX_MON_DATA = 0x020672BC     # decrypts the Pokemon's data on every call
 GET_BOX_MON_GENDER = 0x020689E8
+ENCOUNTER_PARAMS = 0x0223D2DC     # builds the encounter parameters from the lead (egg? ability?) and the save
+GET_MON_DATA = 0x020671BC         # decrypts the Pokemon's data on every call
 BOX_CACHE_ENTRIES = 16            # the parents' data a daycare search reads, per search
 
 
@@ -153,9 +155,9 @@ ENTRIES = (
           {WILD_CREATE: "create", SLOT_ABILITY_CHECK: "slot_ability_check", RADAR_CHAIN_SET: "stub_nothing",
            RADAR_CHAIN_STEP: "stub_nothing", RADAR_CHAIN_RESET: "stub_nothing"}),
     Entry("honey", HONEY_TREE, SCRIPTED, bytes.fromhex("f0b589b0051c"), 0x14, 0, 4, None,
-          {WILD_CREATE: "create", HONEY_TREE_CLEAR: "stub_nothing"}),
+          {WILD_CREATE: "create", HONEY_TREE_CLEAR: "stub_nothing", ENCOUNTER_PARAMS: "encounter_params"}),
     Entry("scripted", SCRIPTED, 0x0223CDB8, bytes.fromhex("f8b588b0051c"), 0x18, 0, 4, None,
-          {WILD_CREATE: "create"}),
+          {WILD_CREATE: "create", ENCOUNTER_PARAMS: "encounter_params"}),
     Entry("gift", GIVE_MON, 0x0204A0C8, bytes.fromhex("f8b588b00e1c"), 0x18, 3, 4, None,
           {ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", CREATE_MON: "stub_create_mon_rolled",
            STAMP_TRAINER: "stub_stamp_trainer", SET_MON_DATA: "stub_set_mon_data", PARTY_ADD_MON: "stub_return_zero",
@@ -182,6 +184,8 @@ HELPERS = {
     "slot_ability_check": (SLOT_ABILITY_CHECK, 0x0223CF14, {SLOT_TYPE_PICK: "slot_type_pick"}),
     "slot_type_pick": (SLOT_TYPE_PICK, SLOT_ABILITY_CHECK, {GET_MON_BASE_STAT: "stub_base_stat"}),
     "egg_parent": (EGG_PARENT, EGG_PID, {GET_BOX_MON_DATA: "stub_box_data", GET_BOX_MON_GENDER: "stub_box_gender"}),
+    # The lead's egg flag and ability, read once per search instead of decrypting the lead on every dry run.
+    "encounter_params": (ENCOUNTER_PARAMS, 0x0223D354, {GET_MON_DATA: "stub_mon_data"}),
 }
 
 
@@ -210,12 +214,12 @@ class Game:
 
 
 DIAMOND_EU_REV5 = Game("diamond", "Pokemon - Diamond Version (Europe) (Rev 5)", DIAMOND_EU_REV5_SHA1)
-# Pearl's overlay 6 wild code sits 12 bytes later (from at least 0x0223C854 to past
-# 0x0223D21C); the Mersenne Twister's index sits 8 bytes later. Everything else the
+# Pearl's overlay 6 wild code sits 12 bytes later (from at least 0x0223C854 to
+# 0x0223D354); the Mersenne Twister's index sits 8 bytes later. Everything else the
 # hook uses (38 ARM9 functions, overlay 5, the RNG state, the MT state, the save) is
 # at the same address, matched function by function.
 PEARL_EU_REV5 = Game("pearl", "Pokemon - Pearl Version (Europe) (Rev 5)", "b5652db288c75417de159d93d297689c885dbbd1",
-                     moved=((0x0223C854, 0x0223D21C, 0xC),), mt_index=0x02105BB0)
+                     moved=((0x0223C854, 0x0223D355, 0xC),), mt_index=0x02105BB0)   # end included: 0x0223D354 ends a copied function
 # Platinum's code is rearranged: every address the hook uses comes from tools/map_game.py
 # (same instructions as Diamond's, or the calls and pointers of such a match, or an anchor
 # found by its call pattern and the decompilation). Regenerate with `python tools/map_game.py platinum`.
@@ -290,6 +294,8 @@ PLATINUM_EU_ADDRESSES = {
     0x0223ced4: 0x0224222c,
     0x0223cf14: 0x0224226c,
     0x0223d1bc: 0x02242514,
+    0x0223d2dc: 0x02242634,
+    0x0223d354: 0x022426ac,
 }
 PLATINUM_EU = Game("platinum", "Pokemon - Platinum Version (Europe)", "8d15cd443d4e83e20493c79d3f9dc408c4f51ae0",
                    mt_index=PLATINUM_EU_ADDRESSES[MT_INDEX], addresses=PLATINUM_EU_ADDRESSES,
@@ -695,6 +701,9 @@ def _emit_daycare_search(t: ThumbPatchBuilder, at=lambda a: a) -> None:
     t.emit_ldr_literal(3, "mtlit_get_box_gender")
     t.emit_ldr_literal(1, "mtlit_gender_key")
     t.emit_b("box_cached")
+    t.label("stub_mon_data")                # GetMonData(mon, field, NULL): numeric fields only here
+    t.emit_ldr_literal(3, "mtlit_get_mon_data")
+    t.emit_b("box_cached")
     t.label("stub_box_data")                # GetBoxMonData(mon, field, NULL): numeric fields only here
     t.emit_ldr_literal(3, "mtlit_get_box_data")
     t.label("box_cached")
@@ -762,6 +771,9 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
 
     # ---- the shared search.
     t.label("search")
+    t.emit_ldr_literal(1, "lit_vars")
+    t.emit_halfword(0x2000)                 # movs r0,#0
+    t.emit_halfword(0x6148)                 # str r0,[r1,#0x14]: no Pokemon data read yet this search
     t.emit_ldr_literal(1, rng)
     t.emit_halfword(0x680F)                 # ldr r7,[r1]: s0
     t.emit_halfword(0x9704)                 # str r7,[sp,#0x10]
@@ -984,6 +996,7 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
         ("lit_box_cache", layout.box_cache),
         ("lit_get_box_data", A(GET_BOX_MON_DATA) | 1),
         ("lit_get_box_gender", A(GET_BOX_MON_GENDER) | 1),
+        ("lit_get_mon_data", A(GET_MON_DATA) | 1),
         ("lit_gender_key", 0xFFFF),
     ]
     for e in entries:

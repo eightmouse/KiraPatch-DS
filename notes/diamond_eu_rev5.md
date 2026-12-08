@@ -475,3 +475,14 @@ Platinum harness results, all passing at 1/16:
 - `check_eggs.py --game platinum`: gift eggs, Manaphy untouched, daycare with and without Everstone and Masuda, 20 each. Platinum's own `MTRNG_Next` matches the Python model over 1,300 draws, which confirms the MT state address.
 
 A first run crashed inside the bench on three addresses only the tools use (`SetMTRNGSeed`, the honey species lookup, the Pokedex record). `map_game.py` now requires those too. Diamond and Pearl re-checked with the updated tools: all pass. Test ROM: `.work/platinum_test.nds` (1/8).
+
+melonDS, new games at 1/2 (the 1/8 runs were too few resets to judge):
+- **Pearl** (3 starter resets): 1 shiny Chimchar (starter), 1 shiny Starly (first battle). The user also reported freezes; measuring.
+- **Platinum** (8 starter resets): 2 shiny Piplup starters; 0 shiny "first battle" Pokemon, which is correct. Platinum's first battle is the **rival trainer battle** (`Encounter_NewVsFirstBattle`: `BATTLE_TYPE_TRAINER`, `Trainer_Encounter`), not a wild Starly as in Diamond/Pearl. Trainer Pokemon get their personality from trainer data and are never shiny, in the normal game too.
+- **Platinum wild** afterwards: 4 shiny of 6 encounters (3 Starly, 1 Bidoof).
+
+**Freeze in Pearl at 1/2, explained and fixed (all games).** The scripted entry (first-battle Starly, legendaries) cost about **48.8M instructions per encounter at 1/2** (worst 64M), against about 5M for wild. 92% of each scripted dry run (12,000 instructions) was the lead Pokemon's decryption and checksum. Each dry run rebuilt the encounter parameters (`0x0223D2DC`, Platinum's `InitEncounterFieldParams`), which reads the lead's egg flag and ability through `GetMonData`, and each read decrypts the Pokemon. The honey-tree entry calls the same builder.
+
+Fix: the builder is copied for the dry runs (`encounter_params`), with `GetMonData` sent through the same per-search read cache as the daycare parents (`stub_mon_data`; the cache is now cleared at the start of every search, not only daycare ones). The lead can't change during one search. Result at 1/2: scripted median 2.2M (max 3.8M), honey median 3.5M (max 4.4M).
+
+While extending Pearl's moved range to cover the builder, its end bound (`0x0223D354`) was first left exclusive, so Pearl's copy of the builder came out 12 bytes short. The harness crashed on it at once. `tests/test_game_profiles.py` now checks that every copied function keeps its size in every game.
