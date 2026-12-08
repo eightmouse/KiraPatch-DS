@@ -63,6 +63,45 @@ def read_module_params(arm9: bytes) -> ModuleParams:
     return ModuleParams(offset, *struct.unpack_from("<6I", arm9, offset))
 
 
+def blz_decompress(data: bytes) -> bytes:
+    """Undo Nintendo's backward LZ ("BLZ"), used for compressed ARM9 and overlays.
+
+    The last 8 bytes say how long the compressed part is (low 24 bits), how long
+    this footer is (top byte), and how much longer the result is. Decoding runs
+    from the end towards the start; anything before the compressed part is kept.
+    """
+    size = len(data)
+    if size < 8:
+        raise RomLayoutError("BLZ data too short")
+    top_bottom, extra = struct.unpack_from("<II", data, size - 8)
+    footer, packed = top_bottom >> 24, top_bottom & 0xFFFFFF
+    if footer < 8 or packed > size or footer > packed:
+        raise RomLayoutError("not BLZ compressed")
+    out = bytearray(data) + bytearray(extra)
+    src, dst, stop = size - footer, size + extra, size - packed
+    while src > stop:
+        src -= 1
+        flags = out[src]
+        for _ in range(8):
+            if src <= stop:
+                break
+            if flags & 0x80:
+                src -= 2
+                pair = out[src] | out[src + 1] << 8
+                distance, length = (pair & 0x0FFF) + 3, (pair >> 12) + 3
+                for _ in range(length):
+                    dst -= 1
+                    out[dst] = out[dst + distance]
+            else:
+                src -= 1
+                dst -= 1
+                out[dst] = out[src]
+            flags = flags << 1 & 0xFF
+    if dst != stop:
+        raise RomLayoutError("BLZ data did not decode to its stated size")
+    return bytes(out)
+
+
 @dataclass(frozen=True)
 class AutoloadBlock:
     destination: int
@@ -94,6 +133,27 @@ class RomImage:
     def arm9(self) -> bytes:
         start = self.u32(_ARM9_OFFSET)
         return bytes(self.data[start:start + self.u32(_ARM9_SIZE)])
+
+    @property
+    def arm9_code(self) -> bytes:
+        """ARM9 as it sits in RAM after boot: decompressed if the game compresses it (HeartGold, SoulSilver)."""
+        arm9 = self.arm9
+        params = read_module_params(arm9)
+        if not params.compressed_static_end:
+            return arm9
+        end = params.compressed_static_end - MAIN_RAM
+        code = bytearray(blz_decompress(arm9[:end]) + arm9[end:])
+        struct.pack_into("<I", code, params.offset + 0x14, 0)        # now uncompressed
+        return bytes(code)
+
+    def overlay_code(self, overlay: int) -> tuple[int, bytes]:
+        """(RAM address, code) of an ARM9 overlay, decompressed if needed."""
+        table = self.u32(_OVT9_OFFSET) + overlay * 32
+        ram, flags = self.u32(table + 4), self.u32(table + 0x1C)
+        data = self.file_data(self.u32(table + 0x18))
+        if flags >> 24 & 1:
+            data = blz_decompress(data[:flags & 0xFFFFFF] if flags & 0xFFFFFF else data)
+        return ram, data
 
     def file_count(self) -> int:
         return self.u32(_FAT_SIZE) // 8

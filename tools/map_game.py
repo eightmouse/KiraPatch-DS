@@ -34,7 +34,9 @@ from kirapatch_ds.thumb_reloc import decode_call  # noqa: E402
 
 DUMPS = ROOT / ".nds"
 DIAMOND = DUMPS / "Pokemon - Diamond Version (Europe) (Rev 5).nds"
-TARGETS = {"platinum": DUMPS / "Pokemon - Platinum Version (Europe).nds"}
+TARGETS = {"platinum": DUMPS / "Pokemon - Platinum Version (Europe).nds",
+           "heartgold": DUMPS / "Pokemon - HeartGold Version (Europe).nds",
+           "soulsilver": DUMPS / "Pokemon - SoulSilver Version (Europe).nds"}
 
 # Diamond functions to match, (start, end). Ends are the next function's start.
 FUNCTIONS = {
@@ -89,14 +91,15 @@ ANCHORS = {
         0x021C4D4C: (0x021BFB18, "MT state: MTRNG_Next's array base literal (Diamond's is 0x021C4D4C)"),
         0x02105BA8: (0x02100834, "MT index (MTRNG_Next literal)"),
     },
+    "heartgold": {},
+    "soulsilver": {},
 }
 
 
 def modules(rom: RomImage) -> dict[str, tuple[int, bytes]]:
-    table = rom.u32(0x50)
-    out = {"arm9": (0x02000000, rom.arm9)}
+    out = {"arm9": (0x02000000, rom.arm9_code)}          # decompressed (HeartGold, SoulSilver)
     for i in range(rom.u32(0x54) // 32):
-        out[f"ov{i}"] = (rom.u32(table + 32 * i + 4), rom.file_data(rom.u32(table + 32 * i + 0x18)))
+        out[f"ov{i}"] = rom.overlay_code(i)
     return out
 
 
@@ -137,8 +140,12 @@ def needed() -> dict[str, int]:
         out[f"{e.name} end"] = e.end
     for name, (start, end, redirects) in dw.HELPERS.items():
         out[f"{name} end"] = end
-    from ds_cpu import DIAMOND_EU_REV5 as sym
-    for name, value in vars(sym).items():
+    try:
+        from ds_cpu import DIAMOND_EU_REV5 as sym
+    except ImportError as error:                         # the bench needs unicorn
+        print(f"# harness addresses skipped ({error})", file=sys.stderr)
+        sym = None
+    for name, value in (vars(sym) if sym else {}).items():
         if isinstance(value, int) and 0x02000000 <= value < 0x02400000:
             out[f"harness.{name}"] = value
     out.update({"harness save party": 0x0206BB1C, "harness party get": 0x0206B9B0,

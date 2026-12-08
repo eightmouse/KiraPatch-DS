@@ -96,3 +96,18 @@ class RomLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_blz_decompress_hand_built() -> None:
+    from kirapatch_ds.rom_layout import blz_decompress
+    # Read backwards: flags 0x18 = literal z, y, x, then two copies of distance 3 (lengths 18 and 15).
+    packed = bytes([0x00, 0xC0, 0x00, 0xF0]) + b"xyz" + bytes([0x18])
+    footer = struct.pack("<II", 8 << 24 | (len(packed) + 8), 36 - (len(packed) + 8))
+    assert blz_decompress(packed + footer) == b"xyz" * 12
+
+
+def test_blz_keeps_an_uncompressed_prefix() -> None:
+    from kirapatch_ds.rom_layout import blz_decompress
+    packed = bytes([0x00, 0xC0, 0x00, 0xF0]) + b"xyz" + bytes([0x18])
+    footer = struct.pack("<II", 8 << 24 | (len(packed) + 8), 36 - (len(packed) + 8))
+    assert blz_decompress(b"HEAD" + packed + footer) == b"HEAD" + b"xyz" * 12
