@@ -35,9 +35,10 @@ def test_inspect_unknown_dump_of_a_known_game(tmp_path: Path) -> None:
     assert "hasn't been checked" in item["message"]
 
 
-def test_inspect_heartgold_says_later(tmp_path: Path) -> None:
+def test_inspect_unknown_heartgold_dump(tmp_path: Path) -> None:
     item = app.inspect_rom(fake_rom(tmp_path, "IPKE"))
-    assert not item["supported"] and "after 1.0" in item["message"]
+    assert not item["supported"] and item["title"] == "Pokemon - HeartGold"
+    assert "hasn't been checked" in item["message"]
 
 
 def test_inspect_non_rom_and_missing_file(tmp_path: Path) -> None:
