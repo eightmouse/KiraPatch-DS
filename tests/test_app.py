@@ -69,3 +69,21 @@ def test_patch_refuses_unknown_dump(tmp_path: Path, monkeypatch) -> None:
     out = tmp_path / "out.nds"
     result = app.Api([])._patch(fake_rom(tmp_path, "ADAE"), 64, {"wild"}, out)
     assert not result["ok"] and not out.exists()
+
+
+def test_coverage_follows_each_game() -> None:
+    from kirapatch_ds import diamond_wild as dw
+    sinnoh, sinnoh_note = app.coverage(dw.DIAMOND_EU_REV5)
+    johto, johto_note = app.coverage(dw.HEARTGOLD_EU)
+    assert all(sinnoh.values())                                  # every switch applies to Diamond
+    assert johto["radar"] is None and johto["honey"] is None     # no Poke Radar or honey trees in HG/SS
+    assert all(johto[k] for k in ("wild", "legendaries", "gifts", "eggs"))
+    assert set(sinnoh) == set(johto) == set(dw.CATEGORIES)
+    assert "Red Gyarados" in johto_note and "Poke Radar" in sinnoh_note
+
+
+def test_supported_list_names_every_game() -> None:
+    names = " ".join(g["name"] for g in app.SUPPORTED)
+    for game in ("Diamond", "Pearl", "Platinum", "HeartGold", "SoulSilver"):
+        assert game in names
+    assert all(g["on"] for g in app.SUPPORTED)

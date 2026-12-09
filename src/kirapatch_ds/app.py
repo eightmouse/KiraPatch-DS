@@ -41,8 +41,29 @@ SUPPORTED = [
     {"name": "Diamond (EU) Rev 5", "on": True},
     {"name": "Pearl (EU) Rev 5", "on": True},
     {"name": "Platinum (EU)", "on": True},
-    {"name": "HeartGold · SoulSilver", "on": False},
+    {"name": "HeartGold (EU)", "on": True},
+    {"name": "SoulSilver (EU)", "on": True},
 ]
+# What each switch covers in a game, or None when the game doesn't have it (HeartGold and
+# SoulSilver have no Poke Radar or honey trees). Availability follows the hook's own categories.
+COVERAGE = {
+    "sinnoh": {"wild": "Grass, surfing, fishing and swarms", "radar": "Shaking grass and chains",
+               "honey": "Pokemon drawn by honey", "legendaries": "And other story battles",
+               "gifts": "Starter, Eevee, fossils", "eggs": "Daycare and gift eggs"},
+    "johto": {"wild": "Grass, water, Headbutt, Safari Zone, Bug Contest", "radar": None, "honey": None,
+              "legendaries": "Roamers and story battles", "gifts": "Starters, Eevee and other gifts",
+              "eggs": "Daycare and gift eggs"},
+}
+COVER_NOTE = {
+    "sinnoh": "The Poke Radar's own shiny patches and the Manaphy egg always stay exactly as the game makes them.",
+    "johto": "The Red Gyarados and the Manaphy egg always stay exactly as the game makes them.",
+}
+
+
+def coverage(game) -> tuple[dict, str]:
+    family = "johto" if game.entries is not None else "sinnoh"
+    available = set(game.categories or dw.CATEGORIES)
+    return ({k: (v if k in available else None) for k, v in COVERAGE[family].items()}, COVER_NOTE[family])
 
 
 def resource_path(*parts: str) -> Path:
@@ -105,17 +126,15 @@ def inspect_rom(path: Path) -> dict:
     if game is not None:
         name, letter, colors = series
         details = [part.strip(" )") for part in game.name.split("(")[1:]]      # "Europe", "Rev 5"
+        cover, note = coverage(game)
         item.update(supported=True, title=f"Pokemon - {name}", letter=letter, colors=colors, game=game.key,
-                    detail=" · ".join(details + [code]))
+                    detail=" · ".join(details + [code]), coverage=cover, note=note)
         return item
     if series is not None:
         name, letter, colors = series
         item.update(title=f"Pokemon - {name}", letter=letter, colors=colors, detail=f"{code} · revision {revision}")
-        if code[:3] in ("IPK", "IPG"):
-            item["message"] = f"{name} isn't supported yet: HeartGold and SoulSilver come after 1.0."
-        else:
-            item["message"] = (f"This {name} dump hasn't been checked against its own code yet, so KiraPatch DS "
-                               "won't patch it. Only the exact dumps listed under Supported games are patched.")
+        item["message"] = (f"This {name} dump hasn't been checked against its own code yet, so KiraPatch DS "
+                           "won't patch it. Only the exact dumps listed under Supported games are patched.")
     else:
         item["message"] = "This isn't one of the Pokemon DS games KiraPatch DS knows."
     return item

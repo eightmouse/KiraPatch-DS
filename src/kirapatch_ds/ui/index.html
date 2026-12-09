@@ -197,6 +197,10 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.18); }
   transition: left .35s var(--spring); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .cv.off .switch { background: var(--track); }
 .cv.off .switch::after { left: 2px; }
+/* A kind of Pokemon the game doesn't have (HeartGold/SoulSilver: no Poke Radar, no honey trees). */
+.cv.na { opacity: .38; cursor: default; pointer-events: none; transform: none; border-style: dashed; }
+.cv.na .switch { visibility: hidden; }
+.cv.na svg.ic { stroke: var(--muted); }
 .note { font-size: 11.5px; color: var(--muted); margin: 12px 0 0; }
 
 /* Bottom bar */
@@ -415,7 +419,7 @@ body.browser .mock { display: flex; }
 </div>
 
 <div class="mock" id="mock"><span>Mockup states:</span>
-  <button data-s="empty">No ROM</button><button data-s="loaded">Ready</button><button data-s="bad">Unsupported</button>
+  <button data-s="empty">No ROM</button><button data-s="loaded">Ready</button><button data-s="hgss">HeartGold</button><button data-s="bad">Unsupported</button>
   <button data-s="patching">Patching</button><button data-s="done">Done</button><button data-s="error">Error</button>
 </div>
 
@@ -487,7 +491,21 @@ function showOdds(save = true) {
 slider.addEventListener('input', () => showOdds());
 
 // ---------------------------------------------------------------- categories
+// Saved preferences keep every switch, even one the loaded game doesn't have; the patch uses the rest.
 function categories() { return [...document.querySelectorAll('.cv:not(.off)')].map(cv => cv.dataset.cat); }
+function activeCategories() { return [...document.querySelectorAll('.cv:not(.off):not(.na)')].map(cv => cv.dataset.cat); }
+const DEFAULT_COVER = Object.fromEntries([...document.querySelectorAll('.cv')].map(cv => [cv.dataset.cat, cv.querySelector('span').textContent]));
+const DEFAULT_NOTE = $('coverNote').textContent;
+let coverNote = DEFAULT_NOTE;
+function showCoverage(item) {      // per game: what each switch covers, and which ones the game doesn't have
+  const cover = (item && item.coverage) || DEFAULT_COVER;
+  document.querySelectorAll('.cv').forEach(cv => {
+    const text = cover[cv.dataset.cat];
+    cv.classList.toggle('na', text === null);
+    cv.querySelector('span').textContent = text === null ? 'Not in this game' : text;
+  });
+  coverNote = (item && item.note) || DEFAULT_NOTE;
+}
 function restart(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 document.querySelectorAll('.cv').forEach(cv => cv.onclick = () => {
   cv.classList.toggle('off');
@@ -495,10 +513,9 @@ document.querySelectorAll('.cv').forEach(cv => cv.onclick = () => {
   updateGo(); savePrefs();
 });
 function updateGo() {
-  const none = categories().length === 0;
+  const none = activeCategories().length === 0;
   $('go').disabled = !rom || !rom.supported || none;
-  $('coverNote').textContent = none ? 'Turn on at least one kind of Pokemon to create a ROM.'
-    : "The Poke Radar's own shiny patches and the Manaphy egg always stay exactly as the game makes them.";
+  $('coverNote').textContent = none ? 'Turn on at least one kind of Pokemon to create a ROM.' : coverNote;
 }
 
 // ---------------------------------------------------------------- theme and settings
@@ -511,6 +528,7 @@ function savePrefs() {
 // ---------------------------------------------------------------- the game card
 function showRom(item) {
   rom = item; customOutput = false;
+  showCoverage(item && item.supported ? item : null);
   $('romEmpty').classList.toggle('hidden', !!item);
   $('romLoaded').classList.toggle('hidden', !item);
   if (item) {
@@ -585,7 +603,7 @@ window.KP = {
     if (!rom || !rom.supported) return;
     setBar('patching'); progress(0);
     const started = performance.now();
-    const result = api ? await api.patch(rom.path, odds(), categories(), output) : await demoPatch();
+    const result = api ? await api.patch(rom.path, odds(), activeCategories(), output) : await demoPatch();
     await sleep(Math.max(0, 900 - (performance.now() - started)));   // let the steps be seen
     if (result.ok) {
       progress(3); await sleep(250);
@@ -649,7 +667,8 @@ setTimeout(() => {               // no app after a moment: a plain browser, so r
   document.body.classList.add('browser');
   applySettings({ theme: null, odds: 64, categories: CATS, logo: '',
     supported: [{ name: 'Diamond (EU) Rev 5', on: true }, { name: 'Pearl (EU) Rev 5', on: true },
-                { name: 'Platinum (EU)', on: true }, { name: 'HeartGold · SoulSilver', on: false }], startup: DEMO.diamond });
+                { name: 'Platinum (EU)', on: true }, { name: 'HeartGold (EU)', on: true },
+                { name: 'SoulSilver (EU)', on: true }], startup: DEMO.diamond });
 }, 400);
 
 // ---------------------------------------------------------------- mockup (browser only)
@@ -657,10 +676,17 @@ const DEMO = {
   diamond: { path: 'Pokemon - Diamond Version (Europe) (Rev 5).nds', file: 'Pokemon - Diamond Version (Europe) (Rev 5).nds',
              supported: true, title: 'Pokemon - Diamond', detail: 'Europe · Rev 5 · ADAE', letter: 'D',
              colors: ['#6f8fe8', '#3b5bc4', '#233a8f'], sha1: '66d2fbfb0dbc…950092bc', size: '64 MB', message: '' },
-  soulsilver: { path: 'Pokemon - SoulSilver Version (Europe).nds', file: 'Pokemon - SoulSilver Version (Europe).nds',
-                supported: false, title: 'Pokemon - SoulSilver', detail: 'IPGE · revision 10', letter: 'SS',
-                colors: ['#d5dae3', '#9aa3b3', '#5f6878'], sha1: '27a25c23aa1c…dbc97730', size: '128 MB',
-                message: "SoulSilver isn't supported yet: HeartGold and SoulSilver come after 1.0." },
+  heartgold: { path: 'Pokemon - HeartGold Version (Europe).nds', file: 'Pokemon - HeartGold Version (Europe).nds',
+               supported: true, title: 'Pokemon - HeartGold', detail: 'Europe · IPKE', letter: 'HG',
+               colors: ['#f2cf63', '#d39a1e', '#9a6a0c'], sha1: 'eb47ab4ba032…dbc9785f', size: '128 MB', message: '',
+               coverage: { wild: 'Grass, water, Headbutt, Safari Zone, Bug Contest', radar: null, honey: null,
+                           legendaries: 'Roamers and story battles', gifts: 'Starters, Eevee and other gifts',
+                           eggs: 'Daycare and gift eggs' },
+               note: 'The Red Gyarados and the Manaphy egg always stay exactly as the game makes them.' },
+  unchecked: { path: 'Pokemon - Diamond Version (USA).nds', file: 'Pokemon - Diamond Version (USA).nds',
+               supported: false, title: 'Pokemon - Diamond', detail: 'ADAE · revision 0', letter: 'D',
+               colors: ['#6f8fe8', '#3b5bc4', '#233a8f'], sha1: '0123456789ab…cdef0123', size: '64 MB',
+               message: "This Diamond dump hasn't been checked against its own code yet, so KiraPatch DS won't patch it. Only the exact dumps listed under Supported games are patched." },
 };
 function demoOutput() {
   const n = odds(), tag = n === 1 ? 'always shiny' : '1 in ' + n;
@@ -674,7 +700,8 @@ async function demoPatch() {
 function demoState(s) {
   if (s === 'empty') showRom(null);
   else if (s === 'loaded') showRom(DEMO.diamond);
-  else if (s === 'bad') showRom(DEMO.soulsilver);
+  else if (s === 'bad') showRom(DEMO.unchecked);
+  else if (s === 'hgss') showRom(DEMO.heartgold);
   else if (s === 'patching') { showRom(DEMO.diamond); KP.patch(); }
   else if (s === 'done') { showRom(DEMO.diamond); $('doneName').textContent = demoOutput(); setBar('done'); }
   else if (s === 'error') { showRom(DEMO.diamond); $('errorText').textContent = 'Couldn\'t write the file (the disk is full).'; setBar('error'); }
