@@ -168,7 +168,7 @@ def _platinum() -> GameSymbols:
 HEARTGOLD_EU = GameSymbols(
     name='Pokemon - HeartGold Version (Europe)',
     sha1='eb47ab4ba0326ae842135f62c7ec68cf85c9785f',
-    overlays=(2,),
+    overlays=(2, 24),               # field encounters; the Bug-Catching Contest
     rng_state=0x021D15A8,
     lc_random=0x0201FD44,
     fs_init_file=0x020D7F98,

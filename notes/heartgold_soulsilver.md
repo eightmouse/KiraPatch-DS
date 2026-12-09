@@ -39,4 +39,12 @@ Shiny rate note: the unpatched game's own rate per encounter is a little under 1
 
 Melon: the 1/2 test ROM boots through the intro (decompressed ARM9 plus the uncompressed overlay 2).
 
-Not yet hooked: Safari Zone, Bug-Catching Contest (their perfect-IV loop needs the dry run to know the IVs), gifts, eggs, roamers.
+## Everything else (second version)
+
+- **Safari Zone** (`FieldSystem_GenerateSafariEncounter`): the area's slot list is a file read (`SafariZoneAreaSet_LoadAreaEncounters`, `0x020974C4`); the dry runs load it once per search into the hook's block (`stub_safari_slots`, flag at vars+0x18 reset at each search). Creation repeats up to 4 times until one IV is 31: `fast_create_with_nature_ivs` also makes CreateMon's two IV rolls and records them (vars+0x1C), and `stub_mon_data_ivs` answers the placeholder's IV reads from them (CreateMonWithNature = PID loop + 2 IV draws, checked on the bench, 40 of 40).
+- **Bug-Catching Contest** (`FieldSystem_GenerateBugContestEncounter_Internal`): same IV loop; the contest's slot and level rolls (`BugContest_GetEncounterSlot`, overlay 24 at `0x022598C0`) run as the game's own, allocating and freeing their slot.
+- **Gifts**: `GiveMon` `0x020541DC` (same opening as Diamond's; Diamond's stand-ins). **Gift eggs**: `SetEggStats` `0x0206C8B8` (Manaphy left alone). **Daycare eggs**: `GenerateEggPID` `0x0206C274` (same instructions as Diamond's), `Daycare_EverstoneCheck` `0x0206C1E4` (one or two LCRNG rolls; the search saves and restores the LCRNG), Masuda check `0x02029344`, `SaveData_Get` `0x020272B0` (the earlier of two identical accessors; its global is written by `SaveData_New` in save.c).
+- **Roamers**: `Save_CreateRoamerByID` `0x020676EC` rolls the PID once (CreateMon against the visible trainer ID); battles rebuild the roamer with the full trainer ID, which decides the shiny. The dry run records the full ID (`stub_roamer_trainer_id`) and writes nothing to the save (`SetRoamerData`, `RoamerLocationSetRandom` stood in).
+- Code area: HG/SS's hook code is about 0x700 bytes, so games with their own entries get 0x800 (`OWN_CODE_SIZE`); stand-ins only HG/SS use are built only for them. Diamond/Pearl/Platinum output is byte-identical to before.
+
+Bench: `check_hgss.py` (wild, Safari, contest, gifts, roamers, scripted) and `check_eggs.py --game heartgold|soulsilver` (gift and daycare eggs, the game's MT matches the Python model): both games pass at 1/16 and 1/2.

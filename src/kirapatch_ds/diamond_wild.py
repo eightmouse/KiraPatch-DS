@@ -325,6 +325,12 @@ HGSS_SLOT_ABILITY_CHECK = 0x02248150   # EncounterSlot_AbilityInfluenceOnSlotCho
 HGSS_SLOT_TYPE_PICK = 0x022480C0       # chooseAbilityCoercedSlot
 HGSS_ENCOUNTER_PARAMS = 0x02248618     # EncounterGenState_Init: the lead's egg flag and ability, the save
 HGSS_ABILITY_SUPPRESS = 0x022481EC     # DoesAbilitySuppressEncounter (Intimidate, Keen Eye): reads the lead's level
+HGSS_SAFARI_LOAD_SLOTS = 0x020974C4    # SafariZoneAreaSet_LoadAreaEncounters: a file read, then 10 slots on the heap
+SAFARI_SLOTS_SIZE = 10 * 8
+HGSS_CREATE_ROAMER = 0x020676EC        # Save_CreateRoamerByID: Raikou, Entei, Latios/Latias, once
+HGSS_ROAMER_TRAINER_ID = 0x02028F88    # PlayerProfile_GetTrainerID_VisibleHalf
+HGSS_SET_ROAMER_DATA = 0x0202DAB8
+HGSS_ROAMER_PLACE = 0x02067830         # RoamerLocationSetRandom (after the creation)
 HGSS_ADDRESSES = {
     RNG_STATE: 0x021D15A8,             # LCRNG_Next (0x0201FD44) loads 0x021D15A4 and uses [ptr, #4]
     MT_STATE: 0x021D15AC, MT_INDEX: 0x0210F6CC,
@@ -334,6 +340,13 @@ HGSS_ADDRESSES = {
     GET_BOX_MON_DATA: 0x0206E640, GET_MON_BASE_STAT: 0x0206FBE8, GET_NATURE: 0x0206FE2C, CALC_SHINY: 0x02070068,
     ALLOC_MON_ZEROED: 0x0206DD2C, ZERO_MON_DATA: 0x0206DCE4, GET_MON_DATA: 0x0206E540,
     SET_MON_DATA: 0x0206EC40, HEAP_FREE: 0x0201AB0C,
+    # Gifts and eggs (src/script_pokemon_util.c, src/get_egg.c, src/daycare.c, src/save.c)
+    GIVE_MON: 0x020541DC, STAMP_TRAINER: 0x020720FC, PARTY_ADD_MON: 0x02074524,
+    SET_EGG_STATS: 0x0206C8B8, SPECIES_NAME: 0x0200BCDC, STRING_DELETE: 0x02026380,
+    PLAYER_NAME_STRING: 0x02028F68, STAMP_EGG_TRAINER: 0x0208F260,          # MonSetTrainerMemo
+    EGG_PID: 0x0206C274, EGG_PARENT: 0x0206C1E4, SET_EGG_PID: 0x02029334,  # GenerateEggPID, Daycare_EverstoneCheck
+    MASUDA_CHECK: 0x02029344, SAVE_GET: 0x020272B0,                         # SaveData_Get (sSaveDataPtr, save.c)
+    SAVE_PROFILE_GET: 0x02028E9C, PROFILE_TRAINER_ID: 0x02028F84,
 }
 _H = HGSS_ADDRESSES
 HGSS_ENTRIES = (
@@ -342,6 +355,40 @@ HGSS_ENTRIES = (
     Entry("wild", HGSS_GENERATE_REGULAR, HGSS_GENERATE_SAFARI, bytes.fromhex("f0b585b00391"), 0x14, 3, 4, "battler3",
           {HGSS_CREATE: "create", HGSS_SLOT_ABILITY_CHECK: "slot_ability_check",
            HGSS_ABILITY_SUPPRESS: "ability_suppress"}),
+    # (fieldSystem, leadMon, rodType, encounterGen, encType, battler, battleSetup); always the enemy's
+    # first Pokemon. Creation repeats up to 4 times until one IV is 31 (forceOnePerfectIV).
+    Entry("safari", HGSS_GENERATE_SAFARI, HGSS_GENERATE_BUG_CONTEST, bytes.fromhex("f0b587b0071c"), 0x14, 3, 4, None,
+          {HGSS_SAFARI_LOAD_SLOTS: "stub_safari_slots", _H[HEAP_FREE]: "stub_nothing", HGSS_CREATE: "create_perfect",
+           HGSS_SLOT_ABILITY_CHECK: "slot_ability_check", HGSS_ABILITY_SUPPRESS: "ability_suppress"}),
+    # The contest's slot and level rolls (BugContest_GetEncounterSlot, in the contest's overlay) run
+    # as the game's own, allocating and freeing their slot as the game does.
+    Entry("bug_contest", HGSS_GENERATE_BUG_CONTEST, HGSS_GENERATE_SINGLE, bytes.fromhex("78b583b00e1c"), 0x14, 3, 4, None,
+          {HGSS_CREATE: "create_perfect"}),
+    # GiveMon(heapID, save, species, level, form, ability, heldItem, ball, encounterType): starters and
+    # gift Pokemon. The dry run needs no stack argument (form, ability, item and ball go to stand-ins).
+    Entry("gift", _H[GIVE_MON], 0x02054278, bytes.fromhex("f8b588b00e1c"), 0x18, 0, 4, None,
+          {_H[ALLOC_MON_ZEROED]: "stub_alloc_mon", _H[ZERO_MON_DATA]: "stub_nothing",
+           _H[CREATE_MON]: "stub_create_mon_rolled", _H[STAMP_TRAINER]: "stub_stamp_trainer",
+           _H[SET_MON_DATA]: "stub_set_mon_data", _H[PARTY_ADD_MON]: "stub_return_zero", _H[HEAP_FREE]: "stub_nothing"}),
+    # SetEggStats(mon, species, metLocation, profile, trainerMemoStrat, eggLocation): gift eggs (the
+    # Togepi egg); a Manaphy egg is left alone.
+    Entry("gift_egg", _H[SET_EGG_STATS], 0x0206C9B0, bytes.fromhex("0fb470b588b00e1c"), 0x20, 2, 4, "manaphy",
+          {_H[GET_MON_BASE_STAT]: "stub_base_stat", _H[CREATE_MON]: "stub_create_mon_rolled",
+           _H[SET_MON_DATA]: "stub_set_mon_data", _H[SPECIES_NAME]: "stub_alloc_mon", _H[STRING_DELETE]: "stub_nothing",
+           _H[PLAYER_NAME_STRING]: "stub_alloc_mon", _H[STAMP_EGG_TRAINER]: "stub_stamp_trainer"}),
+    # GenerateEggPID(daycare): the daycare egg's personality, from the Mersenne Twister (same
+    # instructions as Diamond's); the Everstone check rolls the LCRNG once or twice.
+    Entry("daycare", _H[EGG_PID], 0x0206C2CC, bytes.fromhex("f8b500900025"), 0x18, 0, 4, None,
+          {_H[MT_RANDOM]: "stub_mt_counted", _H[SET_EGG_PID]: "stub_record_egg_pid", _H[EGG_PARENT]: "egg_parent",
+           _H[GET_BOX_MON_DATA]: "stub_box_data", _H[GET_NATURE]: "fast_nature"}, search="search_mt"),
+    # Save_CreateRoamerByID(saveData, idx): the roamer's PID is rolled once, against the visible
+    # trainer ID, and every encounter rebuilds it with the full one, which decides the shiny. The
+    # dry runs write nothing to the save.
+    Entry("roamer", HGSS_CREATE_ROAMER, 0x020677F4, bytes.fromhex("f0b587b00491"), 0x14, 0, 4, None,
+          {HGSS_SET_ROAMER_DATA: "stub_nothing", _H[ALLOC_MON_ZEROED]: "stub_alloc_mon",
+           _H[ZERO_MON_DATA]: "stub_nothing", HGSS_ROAMER_TRAINER_ID: "stub_roamer_trainer_id",
+           _H[CREATE_MON]: "stub_create_mon_rolled", _H[GET_MON_DATA]: "stub_return_zero",
+           _H[HEAP_FREE]: "stub_nothing", HGSS_ROAMER_PLACE: "stub_nothing"}),
     # (fieldSystem, species, level, shiny, battleSetup): a forced shiny (r3) is the game's own and left alone.
     Entry("scripted", HGSS_GENERATE_SINGLE, 0x02247F9C, bytes.fromhex("f0b58bb0051c"), 0x14, 1, 4, "r3",
           {HGSS_CREATE: "create", HGSS_ENCOUNTER_PARAMS: "encounter_params"}),
@@ -353,6 +400,13 @@ HGSS_HELPERS = {
         _H[CREATE_WITH_GENDER_NATURE_LETTER]: "create_with_gender_nature_letter", _H[SET_MON_DATA]: "stub_set_mon_data",
         HGSS_ADD_TO_BATTLE: "stub_add_to_battle", _H[HEAP_FREE]: "stub_nothing",
         _H[CREATE_WITH_NATURE]: "fast_create_with_nature"}),
+    # The same function for the Safari Zone and the contest: the IVs are rolled and read back.
+    "create_perfect": (HGSS_CREATE, HGSS_GENERATE_REGULAR, {
+        _H[ALLOC_MON_ZEROED]: "stub_alloc_mon", _H[ZERO_MON_DATA]: "stub_nothing", _H[GET_MON_BASE_STAT]: "stub_base_stat",
+        _H[GET_MON_DATA]: "stub_mon_data_ivs", HGSS_WILD_NATURE: "wild_nature",
+        _H[CREATE_WITH_GENDER_NATURE_LETTER]: "create_with_gender_nature_letter", _H[SET_MON_DATA]: "stub_set_mon_data",
+        HGSS_ADD_TO_BATTLE: "stub_add_to_battle", _H[HEAP_FREE]: "stub_nothing",
+        _H[CREATE_WITH_NATURE]: "fast_create_with_nature_ivs"}),
     "wild_nature": (HGSS_WILD_NATURE, 0x022478A4, {_H[GET_MON_DATA]: "stub_mon_data"}),
     "create_with_gender_nature_letter": (_H[CREATE_WITH_GENDER_NATURE_LETTER], _H[GEN_PERSONALITY_BY_GENDER_NATURE], {
         _H[CREATE_MON]: "stub_create_mon", _H[GEN_PERSONALITY_BY_GENDER_NATURE]: "gen_personality"}),
@@ -360,10 +414,12 @@ HGSS_HELPERS = {
     "slot_ability_check": (HGSS_SLOT_ABILITY_CHECK, 0x022481EC, {HGSS_SLOT_TYPE_PICK: "slot_type_pick"}),
     "slot_type_pick": (HGSS_SLOT_TYPE_PICK, HGSS_SLOT_ABILITY_CHECK, {_H[GET_MON_BASE_STAT]: "stub_base_stat"}),
     "encounter_params": (HGSS_ENCOUNTER_PARAMS, 0x02248698, {_H[GET_MON_DATA]: "stub_mon_data"}),
+    "egg_parent": (_H[EGG_PARENT], _H[EGG_PID], {_H[GET_BOX_MON_DATA]: "stub_box_data"}),
     # The lead's level, read once per search instead of decrypting the lead on every dry run.
     "ability_suppress": (HGSS_ABILITY_SUPPRESS, 0x02248244, {_H[GET_MON_DATA]: "stub_mon_data"}),
 }
-HGSS_CATEGORIES = {"wild": ("wild",), "legendaries": ("scripted",)}
+HGSS_CATEGORIES = {"wild": ("wild", "safari", "bug_contest"), "legendaries": ("scripted", "roamer"),
+                   "gifts": ("gift",), "eggs": ("gift_egg", "daycare")}
 _HGSS = dict(mt_index=HGSS_ADDRESSES[MT_INDEX], addresses=HGSS_ADDRESSES, overlays={HGSS_OVERLAY_2: HGSS_OVERLAY_2_RAM},
              entries=HGSS_ENTRIES, helpers=HGSS_HELPERS, categories=HGSS_CATEGORIES)
 HEARTGOLD_EU = Game("heartgold", "Pokemon - HeartGold Version (Europe)", "eb47ab4ba0326ae842135f62c7ec68cf85c9785f", **_HGSS)
@@ -387,6 +443,11 @@ def helpers_for(game: Game) -> dict:
 
 
 CODE_SIZE = 0x600                 # hook code and literals; the copies follow
+OWN_CODE_SIZE = 0x800             # the same for a game with its own entries (HeartGold, SoulSilver)
+
+
+def code_size(game: "Game") -> int:
+    return CODE_SIZE if game.entries is None else OWN_CODE_SIZE
 VARS_SIZE = 0x20                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot, +0x10 MT draws,
                                   # +0x14 parent-data entries
 DUMMY_MON_SIZE = 0x10             # what the copied AllocMonZeroed returns; never written
@@ -446,10 +507,11 @@ class Layout:
     mt_snapshot: int
     box_cache: int
     end: int
+    scratch: int = 0          # HeartGold/SoulSilver: the Safari Zone's slot list, once per search
 
 
 def _layout(table_bytes: int, game: Game) -> Layout:
-    address = BLOCK_START + CODE_SIZE
+    address = BLOCK_START + code_size(game)
     copies = {}
     for name, start, end in ([(e.name, e.start, e.end) for e in entries_for(game)]
                              + [(n, s, e) for n, (s, e, _) in helpers_for(game).items()]):
@@ -463,7 +525,10 @@ def _layout(table_bytes: int, game: Game) -> Layout:
     cache = dummy + DUMMY_MON_SIZE
     mt_snapshot = cache + 8 * CACHE_ENTRIES
     box_cache = mt_snapshot + MT_SNAPSHOT_SIZE
-    return Layout(copies, table, vars_, dummy, cache, mt_snapshot, box_cache, box_cache + 12 * BOX_CACHE_ENTRIES)
+    end = box_cache + 12 * BOX_CACHE_ENTRIES
+    if game.entries is None:
+        return Layout(copies, table, vars_, dummy, cache, mt_snapshot, box_cache, end)
+    return Layout(copies, table, vars_, dummy, cache, mt_snapshot, box_cache, end + SAFARI_SLOTS_SIZE, end)
 
 
 @dataclass(frozen=True)
@@ -594,7 +659,8 @@ class _ArmBlock:
             self.t.emit_word(word)
 
 
-def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RNG_STATE) -> None:
+def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RNG_STATE,
+                    with_ivs: bool = False) -> None:
     """Stand-ins for the dry runs' two hot spots; same results, verified on the harness.
 
     fast_nature: GetNatureFromPersonality(pid) = pid % 25.
@@ -642,6 +708,115 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_pop(0x41F0))                    # pop {r4-r8,lr}
     a.op(ARM_BX_LR)
     a.finish()
+    if not with_ivs:
+        return
+
+    # The same, then CreateMon's two IV rolls, recorded as iv1 | iv2 << 16 at vars+0x1C: the
+    # Safari Zone and the Bug-Catching Contest create up to 4 times until one IV is 31.
+    a = _ArmBlock(t, "fast_create_with_nature_ivs")
+    a.op(arm_push(0x41F0))
+    a.op(arm_ldr(4, 13, 24))
+    a.ldr_literal(5, rng_state)
+    a.op(arm_ldr(6, 5))
+    a.ldr_literal(7, LCG_MUL)
+    a.ldr_literal(8, LCG_ADD)
+    a.ldr_literal(12, NATURE_MAGIC)
+    a.here("loop")
+    a.op(arm_mla(6, 6, 7, 8))
+    a.op(arm_mov(0, 6, LSR, 16))
+    a.op(arm_mla(6, 6, 7, 8))
+    a.op(arm_mov(1, 6, LSR, 16))
+    a.op(arm_orr(0, 0, 1, LSL, 16))
+    a.op(arm_umull(1, 2, 0, 12))
+    a.op(arm_mov(2, 2, LSR, NATURE_SHIFT))
+    a.op(arm_add(1, 2, 2, LSL, 1))
+    a.op(arm_add(1, 2, 1, LSL, 3))
+    a.op(arm_sub(1, 0, 1))
+    a.op(arm_cmp(1, 4))
+    a.b(0x1, "loop")
+    a.op(arm_mla(6, 6, 7, 8))                # IVs: HP, Attack, Defense
+    a.op(arm_mov(1, 6, LSR, 16))
+    a.op(arm_mla(6, 6, 7, 8))                # IVs: Speed, Sp. Attack, Sp. Defense
+    a.op(arm_mov(2, 6, LSR, 16))
+    a.op(arm_orr(1, 1, 2, LSL, 16))
+    a.op(arm_str(6, 5))                      # the RNG where CreateMon leaves it
+    a.ldr_literal(2, vars_address)
+    a.op(arm_str(1, 2, 0x1C))
+    a.op(arm_str(0, 2, 4))                   # the personality
+    a.op(arm_mov_imm(3, 1))
+    a.op(arm_str(3, 2))                      # reached
+    a.op(arm_pop(0x41F0))
+    a.op(ARM_BX_LR)
+    a.finish()
+
+
+def _emit_hgss_stand_ins(t: ThumbPatchBuilder, at) -> None:
+    """HeartGold/SoulSilver only (built when their entries use them)."""
+    # GetMonData during a dry run: the placeholder Pokemon's IVs come from the IV roll the
+    # create stand-in recorded; anything else (the lead) goes to the per-search cache.
+    t.label("stub_mon_data_ivs")
+    t.emit_ldr_literal(3, "mtlit_dummy")
+    t.emit_halfword(0x4298)                 # cmp r0,r3
+    t.emit_b_cond("eq", "ivs_of_dummy")
+    t.emit_b("stub_mon_data")
+    t.label("ivs_of_dummy")
+    t.emit_halfword(0x3946)                 # subs r1,#70: MON_DATA_HP_IV .. MON_DATA_SPDEF_IV -> 0..5
+    t.emit_ldr_literal(2, "mtlit_vars")
+    t.emit_halfword(0x69D0)                 # ldr r0,[r2,#0x1c]: iv1 | iv2 << 16
+    t.emit_halfword(0x2903)                 # cmp r1,#3
+    t.emit_b_cond("lo", "ivs_shift")
+    t.emit_halfword(0x0C00)                 # lsrs r0,r0,#16
+    t.emit_halfword(0x3903)                 # subs r1,#3
+    t.label("ivs_shift")
+    t.emit_halfword(0x008A)                 # lsls r2,r1,#2
+    t.emit_halfword(0x1852)                 # adds r2,r2,r1: 5 * index
+    t.emit_halfword(0x40D0)                 # lsrs r0,r2
+    t.emit_halfword(0x211F)                 # movs r1,#31
+    t.emit_halfword(0x4008)                 # ands r0,r1
+    t.emit_halfword(0x4770)                 # bx lr
+    # PlayerProfile_GetTrainerID_VisibleHalf(profile) in a roamer's dry run: record the full trainer ID
+    # (the one its battles give it) and return the visible half as the game does.
+    t.label("stub_roamer_trainer_id")
+    t.emit_halfword(0xB500)                 # push {lr}
+    t.emit_bl(at(PROFILE_TRAINER_ID))
+    t.emit_ldr_literal(1, "mtlit_vars")
+    t.emit_halfword(0x6088)                 # str r0,[r1,#8]
+    t.emit_halfword(0x0400)                 # lsls r0,r0,#16
+    t.emit_halfword(0x0C00)                 # lsrs r0,r0,#16
+    t.emit_halfword(0xBD00)                 # pop {pc}
+    # SafariZoneAreaSet_LoadAreaEncounters(areaSet, area, type, time, heapID): the game's own
+    # load (a file read) once per search, kept in the hook's block; the copy's frees do nothing.
+    t.label("stub_safari_slots")
+    t.emit_halfword(0xB51F)                 # push {r0-r4,lr}
+    t.emit_ldr_literal(4, "mtlit_vars")
+    t.emit_halfword(0x69A0)                 # ldr r0,[r4,#0x18]: loaded this search?
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("ne", "safari_loaded")
+    t.emit_halfword(0xB082)                 # sub sp,#8
+    t.emit_halfword(0x9808)                 # ldr r0,[sp,#0x20]: heapID
+    t.emit_halfword(0x9000)                 # str r0,[sp]
+    t.emit_halfword(0x9802)                 # ldr r0,[sp,#8]
+    t.emit_halfword(0x9903)                 # ldr r1,[sp,#0xc]
+    t.emit_halfword(0x9A04)                 # ldr r2,[sp,#0x10]
+    t.emit_halfword(0x9B05)                 # ldr r3,[sp,#0x14]
+    t.emit_bl(HGSS_SAFARI_LOAD_SLOTS)
+    t.emit_halfword(0xB002)                 # add sp,#8
+    t.emit_halfword(0x1C01)                 # adds r1,r0,#0
+    t.emit_ldr_literal(2, "mtlit_safari_slots")
+    t.emit_halfword(0x2300 | SAFARI_SLOTS_SIZE // 4)   # movs r3,#words
+    t.label("safari_copy")
+    t.emit_halfword(0xC910)                 # ldmia r1!,{r4}
+    t.emit_halfword(0xC210)                 # stmia r2!,{r4}
+    t.emit_halfword(0x3B01)                 # subs r3,#1
+    t.emit_b_cond("ne", "safari_copy")
+    t.emit_bl(at(HEAP_FREE))                # r0: the game's allocation
+    t.emit_ldr_literal(4, "mtlit_vars")
+    t.emit_halfword(0x2001)                 # movs r0,#1
+    t.emit_halfword(0x61A0)                 # str r0,[r4,#0x18]
+    t.label("safari_loaded")
+    t.emit_ldr_literal(0, "mtlit_safari_slots")
+    t.emit_halfword(0xB004)                 # add sp,#0x10
+    t.emit_halfword(0xBD10)                 # pop {r4,pc}
 
 
 def _emit_daycare_search(t: ThumbPatchBuilder, at=lambda a: a) -> None:
@@ -836,6 +1011,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     layout = _layout(8 * bits, game)
     entries, helpers = entries_for(game), helpers_for(game)
     A = game.at
+    # Stand-ins only some games need are built only for them, so the others' hook stays as tested.
+    used = {n for e in entries for n in e.redirects.values()} | {n for _, _, r in helpers.values() for n in r.values()}
 
     t = ThumbPatchBuilder()
     rng = "lit_rng"
@@ -847,6 +1024,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     t.emit_ldr_literal(1, "lit_vars")
     t.emit_halfword(0x2000)                 # movs r0,#0
     t.emit_halfword(0x6148)                 # str r0,[r1,#0x14]: no Pokemon data read yet this search
+    if "stub_safari_slots" in used:
+        t.emit_halfword(0x6188)             # str r0,[r1,#0x18]: the Safari slot list isn't loaded yet
     t.emit_ldr_literal(1, rng)
     t.emit_halfword(0x680F)                 # ldr r7,[r1]: s0
     t.emit_halfword(0x9704)                 # str r7,[sp,#0x10]
@@ -1072,6 +1251,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
         ("lit_get_mon_data", A(GET_MON_DATA) | 1),
         ("lit_gender_key", 0xFFFF),
     ]
+    if layout.scratch:
+        literals.append(("lit_safari_slots", layout.scratch))
     for e in entries:
         literals.append((f"lit_copy_{e.name}", layout.copies[e.name] | 1))
         literals.append((f"lit_tail_{e.name}", BLOCK_START + t.labels[f"tail_{e.name}"] | 1))
@@ -1081,13 +1262,15 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     # The daycare search and the fast loops follow, with their own literals
     # (Thumb literal loads reach only about 1 KB forward).
     _emit_daycare_search(t, A)
+    if {"stub_mon_data_ivs", "stub_safari_slots", "stub_roamer_trainer_id"} & used:
+        _emit_hgss_stand_ins(t, A)
     t.align(4)
     for label, value in literals:
         t.label("mt" + label)
         t.emit_word(value)
-    _emit_fast_math(t, layout.vars, A(RNG_STATE))
+    _emit_fast_math(t, layout.vars, A(RNG_STATE), with_ivs="fast_create_with_nature_ivs" in used)
     code = t.build(BLOCK_START)
-    if len(code) > CODE_SIZE:
+    if len(code) > code_size(game):
         raise ValueError("hook code overlaps the copied functions")
 
     def target(name: str) -> int:

@@ -48,6 +48,9 @@ EGG_PID_OFFSET = 0x1D8
 BOX_SIZE = 0x88
 EVERSTONE, HELD_ITEM, LANGUAGE = 229, 6, 12
 GAME, SYM, G = None, None, (lambda a: a)   # set from --game
+# Harness-only addresses for HeartGold/SoulSilver: SetMTRNGSeed (right after PRandom, as in
+# Platinum) and the daycare's init (same instructions as Diamond's, tools/map_game.py).
+HARNESS_EXTRA = {key: {SET_MT_SEED: 0x0201FD74, DAYCARE_INIT: 0x020292B0} for key in ("heartgold", "soulsilver")}
 
 
 def is_shiny(pid: int) -> bool:
@@ -164,7 +167,8 @@ def main() -> int:
     args = parser.parse_args()
     global GAME, SYM, G
     GAME, SYM = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
-    G = GAME.at
+    extra = HARNESS_EXTRA.get(args.game, {})
+    G = lambda a: extra.get(a, GAME.at(a))  # noqa: E731
     print(GAME.name)
 
     rom, hook = dw.patch_diamond_wild(find_rom(SYM).read_bytes(), args.odds)
