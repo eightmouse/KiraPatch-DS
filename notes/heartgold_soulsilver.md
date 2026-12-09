@@ -49,3 +49,9 @@ Melon: the 1/2 test ROM boots through the intro (decompressed ARM9 plus the unco
 - Code area: HG/SS's hook code is about 0x700 bytes, so games with their own entries get 0x800 (`OWN_CODE_SIZE`); stand-ins only HG/SS use are built only for them. Diamond/Pearl/Platinum output is byte-identical to before.
 
 Bench: `check_hgss.py` (wild, Safari, contest, gifts, roamers, scripted) and `check_eggs.py --game heartgold|soulsilver` (gift and daycare eggs, the game's MT matches the Python model): both games pass at 1/16 and 1/2.
+
+## Emulator and PKHeX (2026-12-09, HeartGold EU, test ROMs at 1/2)
+
+- Wild encounters: 4 shiny in the first 15, then odds that looked right; no pauses or freezes.
+- Starters: after the register fix, about half the starters shiny over many resets (1 or 2 of the 3 balls each time).
+- PKHeX.Core 26.3.6.0 (`tools/pkhex_check_save.py`, reads SAV4HGSS): shiny Totodile L5 (Static Encounter, Method 1), shiny Pidgey L2 and L4 and shiny Sentret L2 (Wild Encounter, Grass, Method 1): all legal. The unpatched-ROM save's Cyndaquil is legal too.
