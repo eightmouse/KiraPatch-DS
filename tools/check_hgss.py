@@ -30,7 +30,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ds_cpu import POKEMON_SIZE, SYMBOLS, DsCpu, decode_pokemon, find_rom  # noqa: E402
+from ds_cpu import POKEMON_SIZE, STACK_TOP, SYMBOLS, DsCpu, decode_pokemon, find_rom  # noqa: E402
+from unicorn.arm_const import (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,  # noqa: E402
+                               UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_SP)
+KEPT_REGS = (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+             UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11)
 from kirapatch_ds import diamond_wild as dw  # noqa: E402
 
 TID, SID = 12345, 54321
@@ -243,8 +247,14 @@ def check_starters(patched_cpu: DsCpu, vanilla_cpu: DsCpu, hook, rng: random.Ran
         for species in (152, 155, 158):
             before, committed = patched_cpu.rng, []
             mon = patched_cpu.alloc(POKEMON_SIZE)
+            # A call site's caller keeps r4-r11 and its stack across the call (the scene's loop does).
+            kept = {reg: 0x0BAD0000 + n for n, reg in enumerate(KEPT_REGS)}
+            for reg, value in kept.items():
+                patched_cpu.uc.reg_write(reg, value)
             patched_cpu.call(entry, mon, species, 5, 32, 0, 0, 0, 0, max_instructions=BUDGET,
                              watch={create: lambda c: committed.append(c.rng)})
+            changed = [n for n, (reg, value) in enumerate(kept.items()) if patched_cpu.uc.reg_read(reg) != value]
+            stack_ok = patched_cpu.uc.reg_read(UC_ARM_REG_SP) == STACK_TOP - 16
             ours, after = decode_pokemon(patched_cpu.read(mon, POKEMON_SIZE)), patched_cpu.rng
             vmark = vanilla_cpu.heap_mark()
             vmon = vanilla_cpu.alloc(POKEMON_SIZE)
@@ -253,6 +263,9 @@ def check_starters(patched_cpu: DsCpu, vanilla_cpu: DsCpu, hook, rng: random.Ran
             replay, replay_after = decode_pokemon(vanilla_cpu.read(vmon, POKEMON_SIZE)), vanilla_cpu.rng
             vanilla_cpu.heap_release(vmark)
             problems = []
+            if changed or not stack_ok:
+                problems.append(f"the caller's registers r{', r'.join(str(4 + n) for n in changed)} / stack "
+                                f"{'kept' if stack_ok else 'moved'} across the hook")
             if len(committed) != 1:
                 problems.append(f"the real CreateMon ran {len(committed)} times")
             if (ours.raw, after) != (replay.raw, replay_after):
@@ -266,7 +279,52 @@ def check_starters(patched_cpu: DsCpu, vanilla_cpu: DsCpu, hook, rng: random.Ran
                 print(f"  FAIL starter {species} from {before:#010x}: {'; '.join(problems)}")
         patched_cpu.heap_release(mark)
     print(f"starter scene (all three, {count} times): {made} made, {shiny} shiny")
+    # And through the scene's own task with its loop (the hook sits on its CreateMon call).
+    fp, fv = Field(patched_cpu, 66), Field(vanilla_cpu, 66)
+    scene_shiny = 0
+    for _ in range(count):
+        seed = rng.getrandbits(32)
+        try:
+            ours, state, stamps = run_starter_scene(patched_cpu, fp, seed)
+            theirs, vstate, vstamps = run_starter_scene(vanilla_cpu, fv, seed)
+        except Exception as error:                                     # a crash is a failure, not an abort
+            failures += 1
+            print(f"  FAIL starter scene from {seed:#010x}: {error}")
+            continue
+        problems = []
+        if (state, stamps) != (vstate, vstamps) or state != 2:
+            problems.append(f"the scene ended in state {state} with {stamps} stamps (game: {vstate}, {vstamps})")
+        if [m.species for m in ours] != [152, 155, 158] or [m.level for m in ours] != [5, 5, 5]:
+            problems.append(f"starters {[m.species for m in ours]} levels {[m.level for m in ours]}")
+        scene_shiny += sum(is_shiny(m.pid) for m in ours)
+        if problems:
+            failures += 1
+            print(f"  FAIL starter scene from {seed:#010x}: {'; '.join(problems)}")
+    print(f"starter scene, the game's own task: {3 * count} starters, {scene_shiny} shiny")
     return failures, made, shiny
+
+
+STARTER_TASK = 0x0209602C           # CreateStarter (choose_starter.c), the starter scene's task
+SCENE_STAND_INS = {0x0205064C: "TaskManager_GetFieldSystem", 0x02050650: "TaskManager_GetEnvironment",
+                   0x0200FA24: "BeginNormalPaletteFade", 0x0200FB5C: "IsPaletteFadeFinished",
+                   0x0203B36C: "MapHeader_GetMapSec", 0x02028EA8: "Save_PlayerData_GetOptionsAddr",
+                   0x0203F808: "ChooseStarter_LaunchApp", 0x0203E30C: "sub_0203E30C"}
+
+
+def run_starter_scene(cpu: DsCpu, f: "Field", seed: int) -> tuple[list, int, int]:
+    """The scene's own task at its creation step (state 1): the real loop makes all three starters."""
+    env = cpu.alloc(8)
+    cpu.write_u32(env, 1)
+    options = cpu.alloc(0x10)
+    results = {0x0205064C: f.field, 0x02050650: env, 0x0200FB5C: 1, 0x0203B36C: 5, 0x02028EA8: options}
+    for address in SCENE_STAND_INS:
+        cpu.hle(address, lambda address=address: results.get(address, 0))
+    f.calls.clear()
+    cpu.rng = seed
+    cpu.call(STARTER_TASK, 0x0DEAD000, max_instructions=BUDGET)
+    args = cpu.read_u32(env + 4)
+    mons = [decode_pokemon(cpu.read(args + 8 + i * POKEMON_SIZE, POKEMON_SIZE)) for i in range(3)]
+    return mons, cpu.read_u32(env), f.calls.get("trainer stamp", 0)
 
 
 def main() -> int:

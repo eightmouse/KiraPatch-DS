@@ -389,7 +389,7 @@ HGSS_ENTRIES = (
     # The starter scene creates Chikorita, Cyndaquil and Totodile back to back (CreateMon, then the
     # player as trainer) before the player picks one; each creation gets its own search. The dry run
     # is CreateMon with everything but the personality roll stood in, judged against the player's ID.
-    Entry("starter", _H[CREATE_MON], HGSS_CREATE_MON_END, bytes.fromhex("0fb478b58bb0051c"), 0, 4, 4, None,
+    Entry("starter", _H[CREATE_MON], HGSS_CREATE_MON_END, bytes.fromhex("0fb478b58bb0051c"), 0x10, 4, 4, None,
           {_H[ZERO_MON_DATA]: "stub_nothing", 0x0206DED0: "stub_create_mon_rolled_player",
            0x020725D8: "stub_nothing", _H[SET_MON_DATA]: "stub_set_mon_data", 0x0202B0C8: "stub_alloc_mon",
            _H[HEAP_FREE]: "stub_nothing", 0x0206E250: "stub_nothing"}, call_site=HGSS_STARTER_CREATE_CALL),
@@ -579,6 +579,8 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
     [0x20..0x2c] r0-r3, [0x30] lr, [0x34 + push_size ...] the caller's stack arguments.
     """
     t.label(f"entry_{e.name}")
+    if e.call_site is not None:
+        t.emit_halfword(0xB4F0)                     # push {r4-r7}: a caller keeps these across a call
     t.emit_halfword(0xB50F)                         # push {r0-r3,lr}
     t.emit_halfword(0xB088)                         # sub sp,#0x20
     for i in range(e.stack_args):
@@ -603,12 +605,20 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
     t.emit_halfword(0x9007)                         # str r0,[sp,#0x1c]
     t.emit_b(e.search)
     t.label(f"tail_{e.name}")                       # the game's own entry, from here on untouched
-    if e.call_site is not None:                     # the called function, with the original arguments and lr
-        t.emit_halfword(0xB008)                     # add sp,#0x20
+    if e.call_site is not None:                     # the called function, with the original arguments,
+        t.emit_halfword(0xB008)                     # add sp,#0x20       registers, stack and lr
         t.emit_halfword(0x9804)                     # ldr r0,[sp,#0x10]: the caller's lr
         t.emit_halfword(0x4686)                     # mov lr,r0
+        t.emit_halfword(0x9C05)                     # ldr r4,[sp,#0x14]
+        t.emit_halfword(0x9D06)                     # ldr r5,[sp,#0x18]
+        t.emit_halfword(0x9E07)                     # ldr r6,[sp,#0x1c]
+        t.emit_halfword(0x9F08)                     # ldr r7,[sp,#0x20]
         t.emit_ldr_literal(0, f"lit_target_{e.name}")
-        t.emit_halfword(0x9004)                     # str r0,[sp,#0x10]
+        t.emit_halfword(0x9008)                     # str r0,[sp,#0x20]: [r0-r3, target] move up over r4-r7
+        for k in range(3, -1, -1):
+            t.emit_halfword(0x9800 | k)             # ldr r0,[sp,#4k]
+            t.emit_halfword(0x9004 + k)             # str r0,[sp,#0x10+4k]
+        t.emit_halfword(0xB004)                     # add sp,#0x10
         t.emit_halfword(0xBD0F)                     # pop {r0-r3,pc}
         return
     t.emit_halfword(0xB008)                         # add sp,#0x20
