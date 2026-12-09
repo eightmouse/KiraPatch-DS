@@ -666,9 +666,9 @@ setTimeout(() => {               // no app after a moment: a plain browser, so r
   if (window.pywebview && window.pywebview.api) return startApp();
   document.body.classList.add('browser');
   applySettings({ theme: null, odds: 64, categories: CATS, logo: '',
-    supported: [{ name: 'Diamond (EU) Rev 5', on: true }, { name: 'Pearl (EU) Rev 5', on: true },
-                { name: 'Platinum (EU)', on: true }, { name: 'HeartGold (EU)', on: true },
-                { name: 'SoulSilver (EU)', on: true }], startup: DEMO.diamond });
+    supported: [{ name: 'Diamond (EU, US) Rev 5', on: true }, { name: 'Pearl (EU, US) Rev 5', on: true },
+                { name: 'Platinum (EU, US)', on: true }, { name: 'HeartGold (EU, US)', on: true },
+                { name: 'SoulSilver (EU, US)', on: true }], startup: DEMO.diamond });
 }, 400);
 
 // ---------------------------------------------------------------- mockup (browser only)

@@ -50,7 +50,7 @@ EVERSTONE, HELD_ITEM, LANGUAGE = 229, 6, 12
 GAME, SYM, G = None, None, (lambda a: a)   # set from --game
 # Harness-only addresses for HeartGold/SoulSilver: SetMTRNGSeed (right after PRandom, as in
 # Platinum) and the daycare's init (same instructions as Diamond's, tools/map_game.py).
-HARNESS_EXTRA = {key: {SET_MT_SEED: 0x0201FD74, DAYCARE_INIT: 0x020292B0} for key in ("heartgold", "soulsilver")}
+HARNESS_EXTRA = {key: {SET_MT_SEED: 0x0201FD74, DAYCARE_INIT: 0x020292B0} for key in ("heartgold", "soulsilver", "heartgold-us", "soulsilver-us")}
 
 
 def is_shiny(pid: int) -> bool:

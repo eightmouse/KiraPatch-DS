@@ -437,7 +437,23 @@ _HGSS = dict(mt_index=HGSS_ADDRESSES[MT_INDEX], addresses=HGSS_ADDRESSES, overla
 HEARTGOLD_EU = Game("heartgold", "Pokemon - HeartGold Version (Europe)", "eb47ab4ba0326ae842135f62c7ec68cf85c9785f", **_HGSS)
 SOULSILVER_EU = Game("soulsilver", "Pokemon - SoulSilver Version (Europe)", "27a25c23aa1c0ecabe48a30a004b96c9dbc97730", **_HGSS)
 
-GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU, HEARTGOLD_EU, SOULSILVER_EU)}
+# The US releases: every ARM9 byte and every overlay the hook uses are identical to the EU
+# English releases (they share the game codes; the header's revision byte and a few data files,
+# mostly text, differ). Each is still its own profile, found by its own checksum, and the patcher
+# checks every function it touches against the dump's own bytes.
+DIAMOND_US = replace(DIAMOND_EU_REV5, key="diamond-us", name="Pokemon - Diamond Version (USA) (Rev 5)",
+                     sha1="a46233d8b79a69ea87aa295a0efad5237d02841e")
+PEARL_US = replace(PEARL_EU_REV5, key="pearl-us", name="Pokemon - Pearl Version (USA) (Rev 5)",
+                   sha1="99083bf15ec7c6b81b4ba241ee10abd9e80999ac")
+PLATINUM_US = replace(PLATINUM_EU, key="platinum-us", name="Pokemon - Platinum Version (USA)",
+                      sha1="ce81046eda7d232513069519cb2085349896dec7")
+HEARTGOLD_US = replace(HEARTGOLD_EU, key="heartgold-us", name="Pokemon - HeartGold Version (USA)",
+                       sha1="4fcded0e2713dc03929845de631d0932ea2b5a37")   # the dump pret's pokeheartgold rebuilds
+SOULSILVER_US = replace(SOULSILVER_EU, key="soulsilver-us", name="Pokemon - SoulSilver Version (USA)",
+                        sha1="f8dc38ea20c17541a43b58c5e6d18c1732c7e582")
+
+GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU, HEARTGOLD_EU, SOULSILVER_EU,
+                             DIAMOND_US, PEARL_US, PLATINUM_US, HEARTGOLD_US, SOULSILVER_US)}
 GAMES_BY_KEY = {g.key: g for g in GAMES.values()}
 
 

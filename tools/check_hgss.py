@@ -333,7 +333,7 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=40, help="encounters per scenario")
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--only", help="run only the scenarios whose name contains this text")
-    parser.add_argument("--game", choices=("heartgold", "soulsilver"), default="heartgold")
+    parser.add_argument("--game", choices=("heartgold", "soulsilver", "heartgold-us", "soulsilver-us"), default="heartgold")
     args = parser.parse_args()
     game, sym = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
     print(game.name)

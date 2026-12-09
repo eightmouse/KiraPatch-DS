@@ -38,11 +38,11 @@ SERIES = {
     "IPG": ("SoulSilver", "SS", ("#d5dae3", "#9aa3b3", "#5f6878")),
 }
 SUPPORTED = [
-    {"name": "Diamond (EU) Rev 5", "on": True},
-    {"name": "Pearl (EU) Rev 5", "on": True},
-    {"name": "Platinum (EU)", "on": True},
-    {"name": "HeartGold (EU)", "on": True},
-    {"name": "SoulSilver (EU)", "on": True},
+    {"name": "Diamond (EU, US) Rev 5", "on": True},
+    {"name": "Pearl (EU, US) Rev 5", "on": True},
+    {"name": "Platinum (EU, US)", "on": True},
+    {"name": "HeartGold (EU, US)", "on": True},
+    {"name": "SoulSilver (EU, US)", "on": True},
 ]
 # What each switch covers in a game, or None when the game doesn't have it (HeartGold and
 # SoulSilver have no Poke Radar or honey trees). Availability follows the hook's own categories.

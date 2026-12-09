@@ -39,11 +39,24 @@ class GameProfileTests(unittest.TestCase):
 
     def test_games_are_found_by_checksum_and_key(self) -> None:
         keys = {"diamond", "pearl", "platinum", "heartgold", "soulsilver"}
+        keys |= {k + "-us" for k in keys}
         self.assertEqual({g.key for g in dw.GAMES.values()}, keys)
         self.assertEqual(set(dw.GAMES_BY_KEY), keys)
         self.assertEqual(dw.HEARTGOLD_EU.at(dw.RNG_STATE), 0x021D15A8)  # [0x021D15A4 + 4], as in Platinum
         self.assertEqual(dw.PLATINUM_EU.at(dw.RNG_STATE), 0x021BFB14)   # [0x021BFB10 + 4], not the pointer
 
+
+
+class UsReleaseTests(unittest.TestCase):
+    def test_us_profiles_are_the_eu_profiles_under_their_own_checksums(self) -> None:
+        for game in dw.GAMES.values():
+            if not game.key.endswith("-us"):
+                continue
+            eu = dw.GAMES_BY_KEY[game.key.removesuffix("-us")]
+            self.assertNotEqual(game.sha1, eu.sha1)
+            self.assertIn("(USA)", game.name)
+            self.assertEqual((game.addresses, game.overlays, game.entries, game.helpers, game.categories, game.moved),
+                             (eu.addresses, eu.overlays, eu.entries, eu.helpers, eu.categories, eu.moved))
 
 
 class CategoryTests(unittest.TestCase):
