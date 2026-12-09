@@ -139,6 +139,9 @@ class Entry:
     skip: str | None = None   # "battler3": 2nd Pokemon of a double; "r3": radar shiny patch; "manaphy"
     redirects: dict[int, str] = field(default_factory=dict)
     search: str = "search"    # "search" (LCRNG) or "search_mt" (Mersenne Twister)
+    # Hooked at one call to `start` instead of at its opening (HeartGold/SoulSilver's starter
+    # scene calls CreateMon itself): the call goes to the hook, which then calls `start`.
+    call_site: int | None = None
 
     @property
     def hook_offset(self) -> int:
@@ -327,6 +330,8 @@ HGSS_ENCOUNTER_PARAMS = 0x02248618     # EncounterGenState_Init: the lead's egg 
 HGSS_ABILITY_SUPPRESS = 0x022481EC     # DoesAbilitySuppressEncounter (Intimidate, Keen Eye): reads the lead's level
 HGSS_SAFARI_LOAD_SLOTS = 0x020974C4    # SafariZoneAreaSet_LoadAreaEncounters: a file read, then 10 slots on the heap
 SAFARI_SLOTS_SIZE = 10 * 8
+HGSS_STARTER_CREATE_CALL = 0x020960E6  # the starter scene's CreateMon call (choose_starter.c, all three starters)
+HGSS_CREATE_MON_END = 0x0206DED0
 HGSS_CREATE_ROAMER = 0x020676EC        # Save_CreateRoamerByID: Raikou, Entei, Latios/Latias, once
 HGSS_ROAMER_TRAINER_ID = 0x02028F88    # PlayerProfile_GetTrainerID_VisibleHalf
 HGSS_SET_ROAMER_DATA = 0x0202DAB8
@@ -381,6 +386,13 @@ HGSS_ENTRIES = (
     Entry("daycare", _H[EGG_PID], 0x0206C2CC, bytes.fromhex("f8b500900025"), 0x18, 0, 4, None,
           {_H[MT_RANDOM]: "stub_mt_counted", _H[SET_EGG_PID]: "stub_record_egg_pid", _H[EGG_PARENT]: "egg_parent",
            _H[GET_BOX_MON_DATA]: "stub_box_data", _H[GET_NATURE]: "fast_nature"}, search="search_mt"),
+    # The starter scene creates Chikorita, Cyndaquil and Totodile back to back (CreateMon, then the
+    # player as trainer) before the player picks one; each creation gets its own search. The dry run
+    # is CreateMon with everything but the personality roll stood in, judged against the player's ID.
+    Entry("starter", _H[CREATE_MON], HGSS_CREATE_MON_END, bytes.fromhex("0fb478b58bb0051c"), 0, 4, 4, None,
+          {_H[ZERO_MON_DATA]: "stub_nothing", 0x0206DED0: "stub_create_mon_rolled_player",
+           0x020725D8: "stub_nothing", _H[SET_MON_DATA]: "stub_set_mon_data", 0x0202B0C8: "stub_alloc_mon",
+           _H[HEAP_FREE]: "stub_nothing", 0x0206E250: "stub_nothing"}, call_site=HGSS_STARTER_CREATE_CALL),
     # Save_CreateRoamerByID(saveData, idx): the roamer's PID is rolled once, against the visible
     # trainer ID, and every encounter rebuilds it with the full one, which decides the shiny. The
     # dry runs write nothing to the save.
@@ -419,7 +431,7 @@ HGSS_HELPERS = {
     "ability_suppress": (HGSS_ABILITY_SUPPRESS, 0x02248244, {_H[GET_MON_DATA]: "stub_mon_data"}),
 }
 HGSS_CATEGORIES = {"wild": ("wild", "safari", "bug_contest"), "legendaries": ("scripted", "roamer"),
-                   "gifts": ("gift",), "eggs": ("gift_egg", "daycare")}
+                   "gifts": ("starter", "gift"), "eggs": ("gift_egg", "daycare")}
 _HGSS = dict(mt_index=HGSS_ADDRESSES[MT_INDEX], addresses=HGSS_ADDRESSES, overlays={HGSS_OVERLAY_2: HGSS_OVERLAY_2_RAM},
              entries=HGSS_ENTRIES, helpers=HGSS_HELPERS, categories=HGSS_CATEGORIES)
 HEARTGOLD_EU = Game("heartgold", "Pokemon - HeartGold Version (Europe)", "eb47ab4ba0326ae842135f62c7ec68cf85c9785f", **_HGSS)
@@ -591,6 +603,14 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
     t.emit_halfword(0x9007)                         # str r0,[sp,#0x1c]
     t.emit_b(e.search)
     t.label(f"tail_{e.name}")                       # the game's own entry, from here on untouched
+    if e.call_site is not None:                     # the called function, with the original arguments and lr
+        t.emit_halfword(0xB008)                     # add sp,#0x20
+        t.emit_halfword(0x9804)                     # ldr r0,[sp,#0x10]: the caller's lr
+        t.emit_halfword(0x4686)                     # mov lr,r0
+        t.emit_ldr_literal(0, f"lit_target_{e.name}")
+        t.emit_halfword(0x9004)                     # str r0,[sp,#0x10]
+        t.emit_halfword(0xBD0F)                     # pop {r0-r3,pc}
+        return
     t.emit_halfword(0xB008)                         # add sp,#0x20
     t.emit_halfword(0xBC0F | (1 << e.ret_reg))      # pop {r0-r3, ret_reg}: ret_reg = return into the entry
     t.data += e.prologue[e.hook_offset:]            # the two replaced instructions
@@ -774,6 +794,32 @@ def _emit_hgss_stand_ins(t: ThumbPatchBuilder, at) -> None:
     t.emit_halfword(0x211F)                 # movs r1,#31
     t.emit_halfword(0x4008)                 # ands r0,r1
     t.emit_halfword(0x4770)                 # bx lr
+    # CreateBoxMon in a starter's dry run: its personality roll (low half first), recorded with the
+    # player's trainer ID (the scene stamps the player as trainer right after).
+    t.label("stub_create_mon_rolled_player")
+    t.emit_halfword(0xB510)                 # push {r4,lr}
+    t.emit_halfword(0x9802)                 # ldr r0,[sp,#8]: has a fixed personality?
+    t.emit_halfword(0x2800)                 # cmp r0,#0
+    t.emit_b_cond("ne", "player_fixed")
+    t.emit_bl(at(LC_RANDOM))
+    t.emit_halfword(0x1C04)                 # adds r4,r0,#0
+    t.emit_bl(at(LC_RANDOM))
+    t.emit_halfword(0x0400)                 # lsls r0,r0,#16
+    t.emit_halfword(0x4320)                 # orrs r0,r4
+    t.emit_b("player_record")
+    t.label("player_fixed")
+    t.emit_halfword(0x9803)                 # ldr r0,[sp,#0xc]
+    t.label("player_record")
+    t.emit_ldr_literal(1, "mtlit_vars")
+    t.emit_halfword(0x6048)                 # str r0,[r1,#4]
+    t.emit_halfword(0x2001)                 # movs r0,#1
+    t.emit_halfword(0x6008)                 # str r0,[r1]
+    t.emit_bl(at(SAVE_GET))
+    t.emit_bl(at(SAVE_PROFILE_GET))
+    t.emit_bl(at(PROFILE_TRAINER_ID))
+    t.emit_ldr_literal(1, "mtlit_vars")
+    t.emit_halfword(0x6088)                 # str r0,[r1,#8]
+    t.emit_halfword(0xBD10)                 # pop {r4,pc}
     # PlayerProfile_GetTrainerID_VisibleHalf(profile) in a roamer's dry run: record the full trainer ID
     # (the one its battles give it) and return the visible half as the game does.
     t.label("stub_roamer_trainer_id")
@@ -1254,6 +1300,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     if layout.scratch:
         literals.append(("lit_safari_slots", layout.scratch))
     for e in entries:
+        if e.call_site is not None:
+            literals.append((f"lit_target_{e.name}", e.start | 1))
         literals.append((f"lit_copy_{e.name}", layout.copies[e.name] | 1))
         literals.append((f"lit_tail_{e.name}", BLOCK_START + t.labels[f"tail_{e.name}"] | 1))
     for label, value in literals:
@@ -1262,7 +1310,7 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     # The daycare search and the fast loops follow, with their own literals
     # (Thumb literal loads reach only about 1 KB forward).
     _emit_daycare_search(t, A)
-    if {"stub_mon_data_ivs", "stub_safari_slots", "stub_roamer_trainer_id"} & used:
+    if {"stub_mon_data_ivs", "stub_safari_slots", "stub_roamer_trainer_id", "stub_create_mon_rolled_player"} & used:
         _emit_hgss_stand_ins(t, A)
     t.align(4)
     for label, value in literals:
@@ -1349,9 +1397,13 @@ def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | 
     for e in entries:
         if e.name not in enabled:
             continue
-        site = e.start + e.hook_offset
+        site = e.start + e.hook_offset if e.call_site is None else e.call_site
         bl = encode_thumb_bl(site, BLOCK_START + hook.entry_offsets[e.name])
-        overlay = _module(frozen, e.start, game.overlays)
+        if e.call_site is not None:
+            original = _function(arm9, frozen, site, site + 4, game.overlays)
+            if original != encode_thumb_bl(site, e.start):
+                raise ValueError(f"{game.name} does not call {e.name}'s function at {site:#x}")
+        overlay = _module(frozen, site, game.overlays)
         if overlay is not None:
             at = site - game.overlays[overlay]
             overlays[overlay][at:at + 4] = bl

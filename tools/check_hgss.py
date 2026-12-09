@@ -52,6 +52,8 @@ STAMP_TRAINER = 0x020720FC          # sub_020720FC: ball, met data and the playe
 DEX_RECORD = 0x0202ECC0             # UpdatePokedexWithReceivedSpecies
 ROAMERS_GET = 0x0202D9C4            # Save_Roamers_Get
 ROAMER_SAVE_SIZE = 0x68
+SAVE_DATA_PTR = 0x021D2228          # sSaveDataPtr (save.c), read by SaveData_Get
+
 SAFARI = [(43, 15, 15), (69, 16, 16), (161, 17, 17), (163, 15, 15), (174, 14, 14),
           (231, 16, 16), (190, 18, 18), (203, 17, 17), (229, 20, 20), (241, 21, 21)]
 BUGS = [(123, 13, 14, 80), (127, 13, 14, 60), (14, 7, 18, 50), (11, 9, 18, 40), (12, 12, 15, 30),
@@ -85,6 +87,7 @@ class Field:
         cpu.write_u32(self.profile + 0x10, OT_ID)                        # what the visible-half read sees
         self.roamers = cpu.alloc(ROAMER_SAVE_SIZE)
         cpu.hle(ROAMERS_GET, lambda: self.roamers)
+        cpu.write_u32(SAVE_DATA_PTR, self.save)
         self.field = cpu.alloc(0x100)
         cpu.write_u32(self.field + 0xC, self.save)
         cpu.write_u32(self.field + 0x20, self.location)
@@ -225,6 +228,47 @@ SCENARIOS = [
 ]
 
 
+def check_starters(patched_cpu: DsCpu, vanilla_cpu: DsCpu, hook, rng: random.Random, count: int) -> tuple[int, int, int]:
+    """The starter scene: CreateMon(mon, species, 5, 32, FALSE, 0, OT_ID_PLAYER_ID, 0) for Chikorita, Cyndaquil
+    and Totodile in a row, through the hook's call-site entry. Each creation must match the unpatched
+    CreateMon run from the state the hook committed for it, and a moved state must give a shiny."""
+    create = dw.HGSS_ADDRESSES[dw.CREATE_MON]
+    entry = dw.BLOCK_START + hook.entry_offsets["starter"]
+    failures = made = shiny = 0
+    Field(patched_cpu, 66), Field(vanilla_cpu, 66)                  # the save and profile stand-ins
+    for _ in range(count):
+        seed = rng.getrandbits(32)
+        mark = patched_cpu.heap_mark()
+        patched_cpu.rng = seed
+        for species in (152, 155, 158):
+            before, committed = patched_cpu.rng, []
+            mon = patched_cpu.alloc(POKEMON_SIZE)
+            patched_cpu.call(entry, mon, species, 5, 32, 0, 0, 0, 0, max_instructions=BUDGET,
+                             watch={create: lambda c: committed.append(c.rng)})
+            ours, after = decode_pokemon(patched_cpu.read(mon, POKEMON_SIZE)), patched_cpu.rng
+            vmark = vanilla_cpu.heap_mark()
+            vmon = vanilla_cpu.alloc(POKEMON_SIZE)
+            vanilla_cpu.rng = committed[0]
+            vanilla_cpu.call(create, vmon, species, 5, 32, 0, 0, 0, 0)
+            replay, replay_after = decode_pokemon(vanilla_cpu.read(vmon, POKEMON_SIZE)), vanilla_cpu.rng
+            vanilla_cpu.heap_release(vmark)
+            problems = []
+            if len(committed) != 1:
+                problems.append(f"the real CreateMon ran {len(committed)} times")
+            if (ours.raw, after) != (replay.raw, replay_after):
+                problems.append("differs from the unpatched CreateMon run from the committed state")
+            if committed[0] != before and not is_shiny(ours.pid):
+                problems.append("committed a state whose starter is not shiny")
+            made += 1
+            shiny += is_shiny(ours.pid)
+            if problems:
+                failures += 1
+                print(f"  FAIL starter {species} from {before:#010x}: {'; '.join(problems)}")
+        patched_cpu.heap_release(mark)
+    print(f"starter scene (all three, {count} times): {made} made, {shiny} shiny")
+    return failures, made, shiny
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--odds", type=int, default=16)
@@ -292,6 +336,11 @@ def main() -> int:
         print(f"{name}: {made} made, {shiny} shiny, start moved {moved} times"
               + (f"; Safari list loads per encounter: at most {most_loads}" if kind == "safari" else ""))
 
+    if not args.only or args.only in "starter scene":
+        f, made, shiny = check_starters(patched_cpu, vanilla_cpu, hook, rng, args.count)
+        failures += f
+        searched += made
+        shinies += shiny
     target = 1 - (1 - 1 / 8192) ** hook.attempts
     sigma = math.sqrt(max(searched * target * (1 - target), 1e-9))
     print(f"shiny rate (searched entries): {shinies} in {searched}, "
