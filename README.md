@@ -8,11 +8,11 @@
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
 > [!NOTE]
-> **0.12.0** is the current version: a preview. In Diamond, Pearl, Platinum, HeartGold and SoulSilver, every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
+> **0.13.0** is the current version: a preview. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
 
 ## What's New
 
-**0.12.0:** HeartGold and SoulSilver work too: wild Pokemon (Safari Zone and Bug-Catching Contest included), legendaries and roamers, starters, gifts and eggs, all made shiny by the game's own code. The app supports them, and its window now keeps a 16:9 shape. [Notes](docs/RELEASE_NOTES_0.12.0.md)
+**0.13.0:** the US versions of all five games work too, with the same coverage as the European ones. Their code is identical to the European releases', so each uses its European twin's profile under its own checksum. [Notes](docs/RELEASE_NOTES_0.13.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -26,11 +26,13 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): preview, shinies legal in PKHeX |
-| Pokemon - Pearl (EU) Rev 5 | yes | same as Diamond: preview, checked on the bench and in melonDS |
-| Pokemon - Platinum (EU) | yes | same as Diamond: preview, checked on the bench and in melonDS |
-| Pokemon - HeartGold (EU) | yes | every Pokemon, roamers, Safari Zone and Bug-Catching Contest included: preview, shinies legal in PKHeX |
-| Pokemon - SoulSilver (EU) | yes | same as HeartGold: preview, checked on the bench |
+| Pokemon - Diamond (EU, US) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): preview, shinies legal in PKHeX |
+| Pokemon - Pearl (EU, US) Rev 5 | yes | same as Diamond: preview, checked on the bench and in melonDS |
+| Pokemon - Platinum (EU, US) | yes | same as Diamond: preview, checked on the bench and in melonDS |
+| Pokemon - HeartGold (EU, US) | yes | every Pokemon, roamers, Safari Zone and Bug-Catching Contest included: preview, shinies legal in PKHeX |
+| Pokemon - SoulSilver (EU, US) | yes | same as HeartGold: preview, checked on the bench |
+
+The US and English European dumps run identical code; the US ones are checked on the bench and boot in melonDS.
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
@@ -39,7 +41,7 @@ The `patch` command of the command-line tool still builds the experimental patch
 **Coming next:**
 
 - 1.0: a full legality pass (many shinies, every kind of encounter, all five games, checked in PKHeX), then a standalone .exe
-- the US versions, every revision, each one checked against its own code
+- later: the French, German, Italian and Spanish releases, each checked against its own code
 
 ## Usage
 

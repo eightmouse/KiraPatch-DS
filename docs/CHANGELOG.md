@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **0.13.0:** the US versions of all five games; same code as the European ones, each under its own checksum. [Notes](RELEASE_NOTES_0.13.0.md)
 - **0.12.0:** HeartGold and SoulSilver (EU): wild (Safari Zone and Bug-Catching Contest included), legendaries and roamers, starters, gifts and eggs; the app supports them; 16:9 window. [Notes](RELEASE_NOTES_0.12.0.md)
 - **0.11.2:** the game tile shows the game's own DS menu icon, read from your ROM. [Notes](RELEASE_NOTES_0.11.2.md)
 - **0.11.1:** game emblems on the tile, a one-time sparkle on "Always", a shorter footer. [Notes](RELEASE_NOTES_0.11.1.md)
