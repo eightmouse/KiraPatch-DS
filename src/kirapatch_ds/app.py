@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 
 from . import __version__
 from . import diamond_wild as dw
-from .banner import icon_png, read_icon
+from .banner import icon_png
 
 APP_NAME = "KiraPatch DS"
 ISSUES_URL = "https://github.com/eightmouse/KiraPatch-DS/issues/new"
@@ -80,27 +80,6 @@ def data_url(png: bytes) -> str:
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
-def known_icons(settings: dict) -> dict:
-    """Each game's own menu icon, by name ("Diamond"), for the Supported games list.
-
-    No game art ships with the app: icons come from the user's dumps, remembered from ROMs
-    they load and picked up from the folder they last opened (only each file's banner is read).
-    """
-    icons = dict(settings.get("icons") or {})
-    folder = settings.get("last_folder")
-    if folder and len(icons) < len(SERIES):
-        try:
-            files = sorted(Path(folder).glob("*.nds"))[:60]
-        except OSError:
-            files = []
-        for path in files:
-            found = read_icon(path)
-            series = SERIES.get(found[0][:3]) if found else None
-            if series and series[0] not in icons:
-                icons[series[0]] = data_url(found[1])
-    return icons
-
-
 def resource_path(*parts: str) -> Path:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base.joinpath(*parts)
@@ -150,7 +129,6 @@ def inspect_rom(path: Path) -> dict:
         item["message"] = f"Couldn't read this file ({error.strerror or error})."
         return item
     code = data[0x0C:0x10].decode("ascii", "replace")
-    item["code"] = code
     icon = icon_png(data)              # the game's own menu icon, from the user's dump
     if icon:
         item["icon"] = data_url(icon)
@@ -222,24 +200,9 @@ class Api:
             "odds": self._settings.get("odds", 64),
             "categories": self._settings.get("categories", sorted(dw.CATEGORIES)),
             "supported": SUPPORTED,
-            "icons": self._remember_icons(known_icons(self._settings)),
             "logo": "data:image/png;base64," + base64.b64encode(logo.read_bytes()).decode("ascii") if logo.exists() else "",
-            "startup": self._inspect(self._startup[0]) if self._startup else None,
+            "startup": inspect_rom(self._startup[0]) if self._startup else None,
         }
-
-    def _remember_icons(self, icons: dict) -> dict:
-        if icons != self._settings.get("icons"):
-            self._settings["icons"] = icons
-            save_settings(self._settings)
-        return icons
-
-    def _inspect(self, path: Path) -> dict:
-        """inspect_rom, keeping the game's icon for the Supported games list."""
-        item = inspect_rom(path)
-        series = SERIES.get(item.get("code", "")[:3])
-        if series and item["icon"]:
-            self._remember_icons({**(self._settings.get("icons") or {}), series[0]: item["icon"]})
-        return item
 
     def pick_rom(self) -> dict | None:
         import webview
@@ -252,10 +215,10 @@ class Api:
         path = Path(chosen[0])
         self._settings["last_folder"] = str(path.parent)
         save_settings(self._settings)
-        return self._inspect(path)
+        return inspect_rom(path)
 
     def inspect(self, path: str) -> dict:
-        return self._inspect(Path(path))
+        return inspect_rom(Path(path))
 
     def default_output(self, rom: str, odds: int) -> str:
         return str(default_output(Path(rom), int(odds)))
@@ -414,7 +377,7 @@ def on_loaded(window, api: Api) -> None:
         files = (event.get("dataTransfer") or {}).get("files") or []
         paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
         if paths:
-            window.evaluate_js(f"KP.loaded({json.dumps(api._inspect(Path(paths[0])))})")
+            window.evaluate_js(f"KP.loaded({json.dumps(inspect_rom(Path(paths[0])))})")
 
     window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
     theme = api._settings.get("theme")
