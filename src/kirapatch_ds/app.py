@@ -321,7 +321,7 @@ class Api:
             {"title": "Bug: ", "body": bug_report_body(context), "labels": "bug"}))
 
     def open_help(self) -> None:
-        webbrowser.open("https://github.com/eightmouse/KiraPatch-DS#how-it-works")
+        webbrowser.open("https://github.com/eightmouse/KiraPatch-DS/blob/main/docs/GUIDE.md")
 
 
 def apply_title_bar(window, theme: str) -> None:
