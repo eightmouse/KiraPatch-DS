@@ -18,6 +18,13 @@ if errorlevel 1 (
   exit /b 1
 )
 
+python packaging\version_info.py
+if errorlevel 1 (
+  echo [ERROR] Could not read the app version.
+  pause
+  exit /b 1
+)
+
 python -c "import webview" 2>nul
 if errorlevel 1 (
   echo [ERROR] pywebview is not installed. Run: python -m pip install -r requirements-gui.txt
@@ -26,7 +33,7 @@ if errorlevel 1 (
 )
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name "KiraPatch DS" ^
-  --icon assets\logo.ico --paths src --add-data "src\kirapatch_ds\ui;ui" packaging\app_entry.py
+  --icon assets\logo.ico --version-file build\version_info.txt --paths src --add-data "src\kirapatch_ds\ui;ui" packaging\app_entry.py
 if errorlevel 1 (
   echo.
   echo [ERROR] Build failed.

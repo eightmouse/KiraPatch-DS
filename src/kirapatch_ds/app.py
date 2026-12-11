@@ -37,12 +37,19 @@ SERIES = {
     "IPK": ("HeartGold", "HG", ("#f2cf63", "#d39a1e", "#9a6a0c")),
     "IPG": ("SoulSilver", "SS", ("#d5dae3", "#9aa3b3", "#5f6878")),
 }
+def _supported(serial: str, regions: tuple[str, ...], revision: str = "") -> dict:
+    name, letter, colors = SERIES[serial]
+    label = f"{name} ({', '.join(regions)})" + (f" {revision}" if revision else "")
+    return {"name": label, "game": name, "letter": letter, "colors": colors,
+            "regions": list(regions), "revision": revision, "on": True}
+
+
 SUPPORTED = [
-    {"name": "Diamond (EU, US) Rev 5", "on": True},
-    {"name": "Pearl (EU, US) Rev 5", "on": True},
-    {"name": "Platinum (EU, US)", "on": True},
-    {"name": "HeartGold (EU, US)", "on": True},
-    {"name": "SoulSilver (EU, US)", "on": True},
+    _supported("ADA", ("EU", "US"), "Rev 5"),
+    _supported("APA", ("EU", "US"), "Rev 5"),
+    _supported("CPU", ("EU", "US")),
+    _supported("IPK", ("EU", "US")),
+    _supported("IPG", ("EU", "US")),
 ]
 # What each switch covers in a game, or None when the game doesn't have it (HeartGold and
 # SoulSilver have no Poke Radar or honey trees). Availability follows the hook's own categories.

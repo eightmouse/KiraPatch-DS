@@ -25,6 +25,7 @@
   --btn-hover: #34343a;
   --track: #e4e4ea;
   --glow: rgba(58, 109, 240, 0.25);
+  --pale: #9db5ff;               /* the "white" twinkles: pale blue on a light page */
   --radius: 12px;
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --ease: cubic-bezier(.22, .8, .25, 1);
@@ -49,6 +50,7 @@
   --btn-hover: #ffffff;
   --track: #2c2c34;
   --glow: rgba(124, 156, 255, 0.3);
+  --pale: #ffffff;
   color-scheme: dark;
 }
 @property --fill { syntax: "<percentage>"; inherits: false; initial-value: 50%; }
@@ -114,13 +116,13 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
 @keyframes artin { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
 .game h2 { font-size: 16px; margin: 0; font-weight: 650; }
 .game p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
-.facts { margin-top: 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 12.5px; }
+.facts { margin-top: 12px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 12.5px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stagger > * { animation: enter .4s var(--ease) both; }
 .stagger > *:nth-child(2) { animation-delay: .06s; } .stagger > *:nth-child(3) { animation-delay: .12s; }
 .stagger > *:nth-child(4) { animation-delay: .18s; }
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-top: 14px; }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-top: 12px; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
 .badge svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2.4; }
@@ -134,10 +136,27 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
 .dot.on { background: var(--ok); animation: pulse 2.4s ease-out infinite; }
 .dot.soon { background: var(--line-strong); }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+/* Supported games: one row per game, its tile colours, regions and revision; the loaded one lights up. */
+.games { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.sg { display: flex; align-items: center; gap: 11px; padding: 3px 8px; border-radius: 10px; border: 1px solid transparent;
+  transition: background-color .3s, border-color .3s, transform .3s var(--spring); animation: enter .4s var(--ease) both; }
+.sg:hover { background: var(--surface-2); transform: translateX(2px); }
+.sg .mini { width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center; color: #fff;
+  font-size: 11px; font-weight: 700; letter-spacing: -.2px; box-shadow: inset 0 1px 0 rgba(255,255,255,.3); text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.sg .name { flex: 1; font-size: 14px; font-weight: 600; }
+.sg .chips { display: flex; gap: 4px; }
+.sg .chips i { font-style: normal; font-size: 11px; font-weight: 650; letter-spacing: .3px; padding: 2px 7px; border-radius: 6px;
+  background: var(--track); color: var(--muted); }
+.sg .rev { width: 42px; text-align: right; font-size: 11.5px; color: var(--muted); }
+.sg.cur { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.sg.cur .chips i { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.sg.cur .mini { animation: icpop .5s var(--spring); }
+.sg.soon { opacity: .45; }
 
 /* Odds */
 .odds-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.readout { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; display: inline-block; isolation: isolate; transition: transform .25s var(--spring); }
+.readout { font-size: 40px; font-weight: 700; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; display: inline-block;
+  position: relative; z-index: 3; isolation: isolate; transition: transform .25s var(--spring); }   /* above the slider: twinkles drift over it */
 .readout.pop { transform: scale(1.05); }
 /* "Always" (1 in 1): plays once when you get there: a sheen sweep, a soft glow, a burst of twinkles. */
 .readout .always { position: relative; display: inline-block;
@@ -149,13 +168,32 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
   background: radial-gradient(closest-side, color-mix(in srgb, #f2c94c 38%, transparent), color-mix(in srgb, var(--accent) 18%, transparent) 55%, transparent);
   opacity: 0; animation: glow 1.6s .1s ease-out both; }
 @keyframes glow { 0% { opacity: 0; transform: scale(.6); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
+/* A light streak through the word as the sheen passes. */
+.readout .always::after { content: ""; position: absolute; left: -18%; right: -18%; top: 52%; height: 2px; margin-top: -1px; pointer-events: none;
+  border-radius: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, #f2c94c 80%, transparent) 35%, #fff 50%,
+  color-mix(in srgb, var(--accent) 80%, transparent) 65%, transparent); filter: blur(.4px); opacity: 0;
+  animation: flare 1s .32s var(--ease) both; }
+@keyframes flare { 0% { opacity: 0; transform: scaleX(.1); } 30% { opacity: .9; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1.15); } }
+/* Twinkles: the outer layer drifts out, the inner one flips and pulses in 3D. Far ones (--z near 1) are
+   smaller, softer and drift less, so the burst has depth instead of sliding flat across the word. */
 .readout .always .tw { position: absolute; width: var(--s); height: var(--s); margin: calc(var(--s) / -2); pointer-events: none; opacity: 0;
-  animation: twinkle 1s var(--d) cubic-bezier(.2,.8,.3,1) both; }
-.readout .always .tw svg { width: 100%; height: 100%; fill: var(--c); filter: drop-shadow(0 0 3px var(--c)); }
-@keyframes twinkle {
-  0% { opacity: 0; transform: translate(0, 0) scale(.1) rotate(0deg); }
-  35% { opacity: 1; transform: translate(calc(var(--dx) * .6), calc(var(--dy) * .6)) scale(1.15) rotate(70deg); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3) rotate(160deg); } }
+  filter: blur(calc(var(--z) * .8px)); animation: drift var(--t) var(--d) cubic-bezier(.15,.75,.25,1) both; }
+.readout .always .tw b { position: absolute; inset: 0; perspective: 40px; animation: flick var(--t) var(--d) ease-in-out both; }
+.readout .always .tw svg { position: relative; width: 100%; height: 100%; fill: var(--c);
+  filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 6px color-mix(in srgb, var(--c) 60%, transparent)); }
+.readout .always .tw b::before { content: ""; position: absolute; inset: 32%; border-radius: 50%; background: #fff; filter: blur(1.5px); z-index: 1; }
+@keyframes drift {
+  0% { opacity: 0; transform: translate(0, 0); }
+  12% { opacity: calc(1 - var(--z) * .45); }
+  65% { opacity: calc(1 - var(--z) * .45); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * (1 - var(--z) * .5)), calc(var(--dy) * (1 - var(--z) * .5))); } }
+@keyframes flick {
+  0%   { transform: rotateY(0deg)   rotate(0deg)   scale(.1); }
+  20%  { transform: rotateY(60deg)  rotate(35deg)  scale(1.3); }
+  36%  { transform: rotateY(150deg) rotate(60deg)  scale(.5); }
+  54%  { transform: rotateY(220deg) rotate(95deg)  scale(1.05); }
+  74%  { transform: rotateY(300deg) rotate(130deg) scale(.45); }
+  100% { transform: rotateY(360deg) rotate(170deg) scale(.1); } }
 .readout small { font-size: 18px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-right: 4px; }
 .explain { color: var(--muted); font-size: 12.5px; text-align: right; }
 .explain b { color: var(--text); font-weight: 600; }
@@ -180,18 +218,20 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.18); }
 /* Coverage */
 .cover { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 10px; flex: 1; }
 .col > .card:last-child { flex: 1; display: flex; flex-direction: column; }
-.cv { border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; cursor: pointer;
+.cv { border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; cursor: pointer;
   transition: border-color .25s, opacity .3s ease, transform .25s var(--spring), background-color .3s; }
 .cv:hover { border-color: var(--line-strong); transform: translateY(-2px); }
 .cv:active { transform: scale(.98); }
 .cv .top { display: flex; align-items: center; justify-content: space-between; }
-.cv svg.ic { width: 20px; height: 20px; stroke: var(--accent); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke .25s; }
+.cv .top { margin-bottom: 2px; }
+.cv svg.ic { width: 32px; height: 32px; padding: 7px; border-radius: 10px; background: var(--accent-soft); stroke: var(--accent); fill: none; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round; transition: stroke .25s, background-color .25s; }
 .cv.pop svg.ic { animation: icpop .45s var(--spring); }
 @keyframes icpop { 0% { transform: scale(.6) rotate(-12deg); } 100% { transform: none; } }
-.cv b { font-size: 13px; font-weight: 600; }
-.cv span { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.cv b { font-size: 14px; font-weight: 600; }
+.cv span { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 .cv.off { opacity: .5; }
-.cv.off svg.ic { stroke: var(--muted); }
+.cv.off svg.ic { stroke: var(--muted); background: var(--track); }
 .switch { width: 30px; height: 18px; border-radius: 999px; background: var(--accent); position: relative; transition: background-color .25s ease; flex: none; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 14px; width: 14px; height: 14px; border-radius: 50%; background: #fff;
   transition: left .35s var(--spring); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
@@ -200,7 +240,7 @@ input[type=range]:active::-webkit-slider-thumb { transform: scale(1.18); }
 /* A kind of Pokemon the game doesn't have (HeartGold/SoulSilver: no Poke Radar, no honey trees). */
 .cv.na { opacity: .38; cursor: default; pointer-events: none; transform: none; border-style: dashed; }
 .cv.na .switch { visibility: hidden; }
-.cv.na svg.ic { stroke: var(--muted); }
+.cv.na svg.ic { stroke: var(--muted); background: var(--track); }
 .note { font-size: 11.5px; color: var(--muted); margin: 12px 0 0; }
 
 /* Bottom bar */
@@ -345,7 +385,7 @@ body.browser .mock { display: flex; }
 
       <div class="card enter" style="animation-delay:.08s">
         <p class="label">Supported games</p>
-        <div class="support" id="supported"></div>
+        <div class="games" id="supported"></div>
       </div>
     </section>
 
@@ -431,7 +471,7 @@ const CATS = ['wild', 'radar', 'honey', 'legendaries', 'gifts', 'eggs'];
 const $ = id => document.getElementById(id);
 const slider = $('odds');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const TWINKLE = '<svg viewBox="0 0 24 24"><path d="M12 0l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/></svg>';
+const TWINKLE = '<svg viewBox="0 0 24 24"><path d="M12 0C12.7 7.6 16.4 11.3 24 12 16.4 12.7 12.7 16.4 12 24 11.3 16.4 7.6 12.7 0 12 7.6 11.3 11.3 7.6 12 0z"/></svg>';
 const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>';
 const MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>';
 
@@ -449,16 +489,19 @@ ODDS.forEach((n, i) => {           // labels sit exactly under the thumb's stops
   t.onclick = () => { slider.value = i; showOdds(); };
   $('ticks').appendChild(t);
 });
-// Twinkles around "Always": [left %, top %, size px, drift x, drift y, delay s, colour]
+// Twinkles around "Always": [left %, top %, size px, drift x, drift y, delay s, colour, depth 0 near .. 1 far]
+// Two waves: big near ones as the sheen passes, then smaller far ones settling.
+const GOLD = '#f2c94c', WHITE = 'var(--pale)', BLUE = 'var(--accent)';
 const ALWAYS_TWINKLES = [
-  [-4, 10, 14, -8, -8, .30, '#f2c94c'], [22, -18, 9, -2, -10, .45, '#ffffff'], [55, -22, 12, 4, -10, .38, 'var(--accent)'],
-  [92, -8, 10, 8, -8, .55, '#f2c94c'], [104, 48, 13, 10, 0, .42, '#ffffff'], [80, 108, 9, 6, 8, .62, 'var(--accent)'],
-  [40, 112, 11, -2, 10, .50, '#f2c94c'], [6, 92, 8, -8, 6, .68, '#ffffff'],
+  [-2, 18, 17, -10, -10, .28, GOLD, 0], [50, -26, 15, 2, -16, .36, BLUE, 0], [106, 30, 16, 16, -4, .44, GOLD, 0],
+  [26, 110, 14, -6, 14, .50, WHITE, .1], [86, 104, 13, 10, 12, .40, BLUE, .1],
+  [18, -20, 9, -6, -10, .62, WHITE, .7], [78, -16, 8, 6, -10, .70, GOLD, .8], [118, 70, 7, 10, 6, .78, WHITE, .9],
+  [-4, 74, 8, -6, 6, .74, BLUE, .8], [60, 118, 7, 2, 10, .86, GOLD, .9], [38, -8, 6, 0, -8, .95, WHITE, 1],
 ];
 function readoutHTML(n) {
   if (n > 1) return '<small>1 in</small>' + n;
-  const tw = reduced ? '' : ALWAYS_TWINKLES.map(([x, y, sz, dx, dy, d, c]) =>
-    `<i class="tw" style="left:${x}%;top:${y}%;--s:${sz}px;--dx:${dx}px;--dy:${dy}px;--d:${d}s;--c:${c}">${TWINKLE}</i>`).join('');
+  const tw = reduced ? '' : ALWAYS_TWINKLES.map(([x, y, sz, dx, dy, d, c, z]) =>
+    `<i class="tw" style="left:${x}%;top:${y}%;--s:${sz}px;--dx:${dx}px;--dy:${dy}px;--d:${d}s;--t:${(1.05 + z * .45).toFixed(2)}s;--c:${c};--z:${z}"><b>${TWINKLE}</b></i>`).join('');
   return '<span class="always">Always' + tw + '</span>';
 }
 function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as 2 -> 16
@@ -551,7 +594,7 @@ function showRom(item) {
     restart($('romEmpty'), 'enter');
   }
   setBar('');
-  updateOutput(); updateGo();
+  markLoaded(); updateOutput(); updateGo();
 }
 async function updateOutput() {
   if (!rom || !rom.supported) { output = ''; $('outName').textContent = 'Choose a supported ROM first'; return; }
@@ -634,7 +677,18 @@ document.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; KP.s
 
 // ---------------------------------------------------------------- start
 function renderSupported(list) {
-  $('supported').innerHTML = list.map(g => `<div><span class="dot ${g.on ? 'on' : 'soon'}"></span>${g.name}${g.on ? '' : ' <i>(coming)</i>'}</div>`).join('');
+  $('supported').innerHTML = list.map((g, i) => {
+    const [a, b, c] = g.colors;
+    const chips = g.regions.map(r => `<i>${r}</i>`).join('') + (g.on ? '' : '<i>soon</i>');
+    return `<div class="sg${g.on ? '' : ' soon'}" data-game="${g.game}" style="animation-delay:${.12 + i * .05}s">` +
+      `<span class="mini" style="background:linear-gradient(145deg, ${a}, ${b} 55%, ${c})">${g.letter}</span>` +
+      `<span class="name">${g.game}</span><span class="chips">${chips}</span><span class="rev">${g.revision}</span></div>`;
+  }).join('');
+  markLoaded();
+}
+function markLoaded() {          // light up the loaded game's row
+  const name = rom && rom.supported ? rom.title.replace(/^Pokemon - /, '') : '';
+  document.querySelectorAll('.sg').forEach(r => r.classList.toggle('cur', r.dataset.game === name));
 }
 function applySettings(info) {
   applyTheme(info.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
@@ -666,9 +720,10 @@ setTimeout(() => {               // no app after a moment: a plain browser, so r
   if (window.pywebview && window.pywebview.api) return startApp();
   document.body.classList.add('browser');
   applySettings({ theme: null, odds: 64, categories: CATS, logo: '',
-    supported: [{ name: 'Diamond (EU, US) Rev 5', on: true }, { name: 'Pearl (EU, US) Rev 5', on: true },
-                { name: 'Platinum (EU, US)', on: true }, { name: 'HeartGold (EU, US)', on: true },
-                { name: 'SoulSilver (EU, US)', on: true }], startup: DEMO.diamond });
+    supported: [['Diamond', 'D', ['#6f8fe8', '#3b5bc4', '#233a8f'], 'Rev 5'], ['Pearl', 'P', ['#f3a6c8', '#d9679b', '#a23a6c'], 'Rev 5'],
+                ['Platinum', 'Pt', ['#c9ccd6', '#8a8f9e', '#555a68'], ''], ['HeartGold', 'HG', ['#f2cf63', '#d39a1e', '#9a6a0c'], ''],
+                ['SoulSilver', 'SS', ['#d5dae3', '#9aa3b3', '#5f6878'], '']].map(([game, letter, colors, revision]) =>
+                ({ game, letter, colors, revision, regions: ['EU', 'US'], on: true })), startup: DEMO.diamond });
 }, 400);
 
 // ---------------------------------------------------------------- mockup (browser only)
