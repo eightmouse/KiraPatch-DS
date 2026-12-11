@@ -45,6 +45,7 @@ FUNCTIONS = {
     "creation": (0x0223C968, 0x0223CA6C), "radar shiny": (0x0223C854, 0x0223C968),
     "slot type pick": (0x0223CE44, 0x0223CED4), "slot ability check": (0x0223CED4, 0x0223CF14),
     "nature": (0x0223C78C, 0x0223C7E8), "grass slot": (0x0223C5AC, 0x0223C648),
+    "ability suppress": (0x0223CF78, 0x0223CFD0),
     "encounter params": (0x0223D2DC, 0x0223D354),
     "GiveMon": (0x0204A048, 0x0204A0C8), "egg PID": (0x021EC944, 0x021EC99C), "egg parent": (0x021EC8A8, 0x021EC944),
     "CreateMonWithNature": (0x02066D90, 0x02066DD4), "CreateMonWithGenderNatureLetter": (0x02066DD4, 0x02066E74),
@@ -86,6 +87,8 @@ ANCHORS = {
         0x0208089C: (0x0209304C, "UpdateMonStatusAndTrainerInfo, Egg_CreateEgg's last call"),
         0x0202C144: (0x0202F180, "the Pokedex record GiveMon calls after Party_AddMon"),
         0x0201BA1C: (0x0201D318, "SetMTRNGSeed: follows PRandom, as in Diamond"),
+        0x0223CFD0: (0x02242328, "end of the Intimidate/Keen Eye check (0x022422D0, the wild entry's call): the same "
+                                 "0x58 bytes as Diamond's except GetMonData's level field (0xA0 in Diamond, 0xA1)"),
         # Data, read from the target's own LCRNG_Next and MTRNG_Next literal pools.
         0x021C4D48: (0x021BFB14, "LCRNG state: LCRNG_Next loads the pointer 0x021BFB10 and uses [ptr, #4]"),
         0x021C4D4C: (0x021BFB18, "MT state: MTRNG_Next's array base literal (Diamond's is 0x021C4D4C)"),
@@ -133,7 +136,7 @@ def needed() -> dict[str, int]:
     sys.path.insert(0, str(ROOT / "tools"))
     out = {}
     for name, value in vars(dw).items():
-        if name.isupper() and isinstance(value, int) and 0x01FF8000 <= value < dw.BLOCK_START and name not in (
+        if name.isupper() and not name.startswith("HGSS_") and isinstance(value, int) and 0x01FF8000 <= value < dw.BLOCK_START and name not in (
                 "OVERLAY_5_RAM", "OVERLAY_6_RAM"):
             out[f"dw.{name}"] = value
     for e in dw.ENTRIES:

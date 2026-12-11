@@ -123,6 +123,8 @@ GET_BOX_MON_DATA = 0x020672BC     # decrypts the Pokemon's data on every call
 GET_BOX_MON_GENDER = 0x020689E8
 ENCOUNTER_PARAMS = 0x0223D2DC     # builds the encounter parameters from the lead (egg? ability?) and the save
 GET_MON_DATA = 0x020671BC         # decrypts the Pokemon's data on every call
+NATURE_ROLL = 0x0223C78C          # overlay 6: Synchronize reads the lead's personality
+ABILITY_SUPPRESS = 0x0223CF78     # overlay 6: Intimidate / Keen Eye read the lead's level
 BOX_CACHE_ENTRIES = 16            # the parents' data a daycare search reads, per search
 
 
@@ -151,7 +153,7 @@ class Entry:
 
 ENTRIES = (
     Entry("wild", WILD_ENCOUNTER, RADAR_CHAIN, bytes.fromhex("f0b585b00391"), 0x14, 3, 4, "battler3",
-          {WILD_CREATE: "create", SLOT_ABILITY_CHECK: "slot_ability_check"}),
+          {WILD_CREATE: "create", SLOT_ABILITY_CHECK: "slot_ability_check", ABILITY_SUPPRESS: "ability_suppress"}),
     Entry("radar_chain", RADAR_CHAIN, RADAR_PATCH, bytes.fromhex("f0b583b0051c"), 0x14, 4, 4, "r3",
           {WILD_CREATE: "create", RADAR_SHINY: "stub_nothing"}),
     Entry("radar_patch", RADAR_PATCH, HONEY_TREE, bytes.fromhex("f0b585b0041c"), 0x14, 4, 5, None,
@@ -180,7 +182,12 @@ HELPERS = {
         ALLOC_MON_ZEROED: "stub_alloc_mon", ZERO_MON_DATA: "stub_nothing", SET_MON_DATA: "stub_set_mon_data",
         HEAP_FREE: "stub_nothing", ADD_WILD_TO_BATTLE: "stub_add_to_battle", GET_MON_BASE_STAT: "stub_base_stat",
         CREATE_WITH_NATURE: "fast_create_with_nature",
-        CREATE_WITH_GENDER_NATURE_LETTER: "create_with_gender_nature_letter"}),
+        CREATE_WITH_GENDER_NATURE_LETTER: "create_with_gender_nature_letter",
+        # Cute Charm reads the lead's gender: once per search, not a decryption on every dry run.
+        GET_MON_DATA: "stub_mon_data", NATURE_ROLL: "nature_roll"}),
+    # Synchronize, Intimidate and Keen Eye read the lead the same way: once per search.
+    "nature_roll": (NATURE_ROLL, 0x0223C7E8, {GET_MON_DATA: "stub_mon_data"}),
+    "ability_suppress": (ABILITY_SUPPRESS, 0x0223CFD0, {GET_MON_DATA: "stub_mon_data"}),
     "create_with_gender_nature_letter": (CREATE_WITH_GENDER_NATURE_LETTER, GEN_PERSONALITY_BY_GENDER_NATURE, {
         CREATE_MON: "stub_create_mon", GEN_PERSONALITY_BY_GENDER_NATURE: "gen_personality"}),
     "gen_personality": (GEN_PERSONALITY_BY_GENDER_NATURE, 0x02066EA4, {GET_MON_BASE_STAT: "stub_base_stat"}),
@@ -222,12 +229,12 @@ class Game:
 
 
 DIAMOND_EU_REV5 = Game("diamond", "Pokemon - Diamond Version (Europe) (Rev 5)", DIAMOND_EU_REV5_SHA1)
-# Pearl's overlay 6 wild code sits 12 bytes later (from at least 0x0223C854 to
+# Pearl's overlay 6 wild code sits 12 bytes later (from at least 0x0223C78C to
 # 0x0223D354); the Mersenne Twister's index sits 8 bytes later. Everything else the
 # hook uses (38 ARM9 functions, overlay 5, the RNG state, the MT state, the save) is
 # at the same address, matched function by function.
 PEARL_EU_REV5 = Game("pearl", "Pokemon - Pearl Version (Europe) (Rev 5)", "b5652db288c75417de159d93d297689c885dbbd1",
-                     moved=((0x0223C854, 0x0223D355, 0xC),), mt_index=0x02105BB0)   # end included: 0x0223D354 ends a copied function
+                     moved=((0x0223C78C, 0x0223D355, 0xC),), mt_index=0x02105BB0)   # end included: 0x0223D354 ends a copied function
 # Platinum's code is rearranged: every address the hook uses comes from tools/map_game.py
 # (same instructions as Diamond's, or the calls and pointers of such a match, or an anchor
 # found by its call pattern and the decompilation). Regenerate with `python tools/map_game.py platinum`.
@@ -304,6 +311,10 @@ PLATINUM_EU_ADDRESSES = {
     0x0223d1bc: 0x02242514,
     0x0223d2dc: 0x02242634,
     0x0223d354: 0x022426ac,
+    0x0223c78c: 0x02241ae4,
+    0x0223c7e8: 0x02241b40,
+    0x0223cf78: 0x022422d0,
+    0x0223cfd0: 0x02242328,
 }
 PLATINUM_EU = Game("platinum", "Pokemon - Platinum Version (Europe)", "8d15cd443d4e83e20493c79d3f9dc408c4f51ae0",
                    mt_index=PLATINUM_EU_ADDRESSES[MT_INDEX], addresses=PLATINUM_EU_ADDRESSES,
@@ -476,13 +487,13 @@ OWN_CODE_SIZE = 0x800             # the same for a game with its own entries (He
 
 def code_size(game: "Game") -> int:
     return CODE_SIZE if game.entries is None else OWN_CODE_SIZE
-VARS_SIZE = 0x20                  # +0 reached, +4 personality, +8 OT ID, +0xC next cache slot, +0x10 MT draws,
+VARS_SIZE = 0x20                  # +0 reached, +4 personality, +8 OT ID, +0xC (unused), +0x10 MT draws,
                                   # +0x14 parent-data entries
 DUMMY_MON_SIZE = 0x10             # what the copied AllocMonZeroed returns; never written
 # Base data the dry runs need (gender ratio, types), cached: the game reads it
 # from the cartridge on every GetMonBaseStat call, which made a search take
 # seconds on a real DS. Entries: (0x80000000 | species << 8 | field, value).
-CACHE_ENTRIES = 64
+CACHE_ENTRIES = 256               # a hash table (stub_base_stat): the slot is 8 bits of the hashed key
 MT_SNAPSHOT_SIZE = 4 * (MT_WORDS + 1)   # the Mersenne Twister's state and index, saved during a daycare search
 
 
@@ -1254,40 +1265,44 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     t.label("stub_alloc_mon")               # AllocMonZeroed: a placeholder nobody writes
     t.emit_ldr_literal(0, "lit_dummy")
     t.emit_halfword(0x4770)
-    t.label("stub_base_stat")               # GetMonBaseStat(species, field), cached
-    t.emit_halfword(0xB570)                 # push {r4-r6,lr}
+    # GetMonBaseStat(species, field), cached in a small hash table: base data never changes, and
+    # the game reads it from the cartridge on every call. Open addressing from a hashed slot, up to
+    # 8 probes; a full run of 8 reuses its last slot. With Static or Magnet Pull a dry run looks up
+    # both types of every slot, so a lookup has to take a few instructions, not a scan.
+    t.label("stub_base_stat")
+    t.emit_halfword(0xB5F0)                 # push {r4-r7,lr}
     t.emit_halfword(0x0204)                 # lsls r4,r0,#8
     t.emit_halfword(0x430C)                 # orrs r4,r1
     t.emit_halfword(0x2201)                 # movs r2,#1
     t.emit_halfword(0x07D2)                 # lsls r2,r2,#31
-    t.emit_halfword(0x4314)                 # orrs r4,r2: key
-    t.emit_ldr_literal(5, "lit_cache")
-    t.emit_ldr_literal(6, "lit_cache_end")
-    t.label("cache_scan")
-    t.emit_halfword(0x682A)                 # ldr r2,[r5]
-    t.emit_halfword(0x42A2)                 # cmp r2,r4
-    t.emit_b_cond("eq", "cache_hit")
-    t.emit_halfword(0x3508)                 # adds r5,#8
-    t.emit_halfword(0x42B5)                 # cmp r5,r6
-    t.emit_b_cond("lo", "cache_scan")
-    t.emit_bl(A(GET_MON_BASE_STAT))            # miss: the game's own lookup (r0, r1 unchanged)
-    t.emit_ldr_literal(5, "lit_vars")
-    t.emit_halfword(0x68EE)                 # ldr r6,[r5,#0xc]: offset of the slot to fill
-    t.emit_ldr_literal(2, "lit_cache")
+    t.emit_halfword(0x4314)                 # orrs r4,r2: key (never 0)
+    t.emit_ldr_literal(5, "lit_golden")
+    t.emit_halfword(0x4365)                 # muls r5,r4
+    t.emit_halfword(0x0E2D)                 # lsrs r5,r5,#24: the key's slot
+    t.emit_ldr_literal(6, "lit_cache")
+    t.emit_halfword(0x2708)                 # movs r7,#8: probes
+    t.label("cache_probe")
+    t.emit_halfword(0x00EA)                 # lsls r2,r5,#3
     t.emit_halfword(0x1992)                 # adds r2,r2,r6
-    t.emit_halfword(0x6014)                 # str r4,[r2]
-    t.emit_halfword(0x6050)                 # str r0,[r2,#4]
-    t.emit_halfword(0x3608)                 # adds r6,#8
-    t.emit_ldr_literal(1, "lit_cache_bytes")
-    t.emit_halfword(0x428E)                 # cmp r6,r1
-    t.emit_b_cond("lo", "cache_store")
-    t.emit_halfword(0x2600)                 # movs r6,#0
-    t.label("cache_store")
-    t.emit_halfword(0x60EE)                 # str r6,[r5,#0xc]
-    t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
+    t.emit_halfword(0x6813)                 # ldr r3,[r2]
+    t.emit_halfword(0x42A3)                 # cmp r3,r4
+    t.emit_b_cond("eq", "cache_hit")
+    t.emit_halfword(0x2B00)                 # cmp r3,#0: empty
+    t.emit_b_cond("eq", "cache_fill")
+    t.emit_halfword(0x3501)                 # adds r5,#1
+    t.emit_halfword(0x23FF)                 # movs r3,#255
+    t.emit_halfword(0x401D)                 # ands r5,r3
+    t.emit_halfword(0x3F01)                 # subs r7,#1
+    t.emit_b_cond("ne", "cache_probe")
+    t.label("cache_fill")
+    t.emit_halfword(0x1C16)                 # adds r6,r2,#0: the slot to fill
+    t.emit_bl(A(GET_MON_BASE_STAT))         # miss: the game's own lookup (r0, r1 unchanged)
+    t.emit_halfword(0x6034)                 # str r4,[r6]
+    t.emit_halfword(0x6070)                 # str r0,[r6,#4]
+    t.emit_halfword(0xBDF0)                 # pop {r4-r7,pc}
     t.label("cache_hit")
-    t.emit_halfword(0x6868)                 # ldr r0,[r5,#4]
-    t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
+    t.emit_halfword(0x6850)                 # ldr r0,[r2,#4]
+    t.emit_halfword(0xBDF0)                 # pop {r4-r7,pc}
     t.label("stub_add_to_battle")           # ov06_0223D1BC: report success, add nothing
     t.emit_halfword(0x2001)
     t.label("stub_nothing")                 # ZeroMonData, Heap_Free, radar and honey-tree updates
@@ -1309,8 +1324,6 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
         ("lit_vars", layout.vars),
         ("lit_dummy", layout.dummy),
         ("lit_cache", layout.cache),
-        ("lit_cache_end", layout.cache + 8 * CACHE_ENTRIES),
-        ("lit_cache_bytes", 8 * CACHE_ENTRIES),
         ("lit_manaphy", MANAPHY),
         ("lit_mt_attempts", attempts),
         ("lit_mt_state", A(MT_STATE)),

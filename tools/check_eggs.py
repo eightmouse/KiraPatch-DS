@@ -48,6 +48,7 @@ EGG_PID_OFFSET = 0x1D8
 BOX_SIZE = 0x88
 EVERSTONE, HELD_ITEM, LANGUAGE = 229, 6, 12
 GAME, SYM, G = None, None, (lambda a: a)   # set from --game
+BUDGET = 20_000_000
 # Harness-only addresses for HeartGold/SoulSilver: SetMTRNGSeed (right after PRandom, as in
 # Platinum) and the daycare's init (same instructions as Diamond's, tools/map_game.py).
 HARNESS_EXTRA = {key: {SET_MT_SEED: 0x0201FD74, DAYCARE_INIT: 0x020292B0} for key in ("heartgold", "soulsilver", "heartgold-us", "soulsilver-us")}
@@ -146,7 +147,7 @@ def daycare_egg(cpu: DsCpu, daycare: int, mt: MT, lcrng: int, watch: dict | None
     write_mt(cpu, mt)
     cpu.rng = lcrng
     cpu.write_u32(daycare + EGG_PID_OFFSET, 0)
-    cpu.call(G(dw.EGG_PID), daycare, watch=watch or {})
+    cpu.call(G(dw.EGG_PID), daycare, watch=watch or {}, max_instructions=BUDGET)
     return cpu.read_u32(daycare + EGG_PID_OFFSET), read_mt(cpu), cpu.rng
 
 
@@ -163,9 +164,12 @@ def main() -> int:
     parser.add_argument("--odds", type=int, default=16)
     parser.add_argument("--count", type=int, default=40)
     parser.add_argument("--seed", type=int, default=3)
+    parser.add_argument("--budget", type=int, default=20_000_000,
+                        help="instructions allowed per daycare egg (the default doubles as a pause check)")
     parser.add_argument("--game", choices=sorted(dw.GAMES_BY_KEY), default="diamond")
     args = parser.parse_args()
-    global GAME, SYM, G
+    global GAME, SYM, G, BUDGET
+    BUDGET = args.budget
     GAME, SYM = dw.GAMES_BY_KEY[args.game], SYMBOLS[args.game]
     extra = HARNESS_EXTRA.get(args.game, {})
     G = lambda a: extra.get(a, GAME.at(a))  # noqa: E731

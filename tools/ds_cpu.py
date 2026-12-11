@@ -590,7 +590,7 @@ class DsCpu:
     def generate_wild(self, seed: int, table: list[tuple[int, int, int]], *, tid: int, sid: int,
                       lead: int, lead_ability: int, lead_is_egg: bool = False, kind: int = 0,
                       repel: bool = False, ignore_lead_level: bool = False, battler: int = 1,
-                      rod: int = 1, watch: dict | None = None) -> WildResult:
+                      rod: int = 1, watch: dict | None = None, max_instructions: int = 20_000_000) -> WildResult:
         """The game's wild encounter (overlay 6) from RNG state `seed`.
 
         `table` is the 12 encounter slots as (species, min level, max level);
@@ -603,6 +603,7 @@ class DsCpu:
         if len(table) != 12:
             raise ValueError('an encounter table has 12 slots')
         mark = self.heap_mark()
+        self._wild_budget = max_instructions
         try:
             return self._generate_wild(seed, table, tid, sid, lead, lead_ability, lead_is_egg, kind,
                                        repel, ignore_lead_level, battler, rod, watch or {})
@@ -633,7 +634,8 @@ class DsCpu:
 
         self.rng = seed
         made = self.call(self.sym.wild_encounter, lead, rod if kind == 2 else 0xFF, params, slots, kind, battler, battle,
-                         watch={self.sym.wild_create_mon: at_create, self.sym.add_wild_to_battle: at_add, **watch})
+                         watch={self.sym.wild_create_mon: at_create, self.sym.add_wild_to_battle: at_add, **watch},
+                         max_instructions=self._wild_budget)
         after = self.rng
         if not made or self.read_u32(party + 4) == 0:
             return WildResult(None, after, created.get('seed'), created.get('after_ivs'))
