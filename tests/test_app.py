@@ -88,3 +88,15 @@ def test_supported_list_names_every_game() -> None:
     for game in ("Diamond", "Pearl", "Platinum", "HeartGold", "SoulSilver"):
         assert game in names
     assert all(g["on"] for g in app.SUPPORTED)
+
+
+def test_bug_report_body_has_details_and_no_paths() -> None:
+    body = app.bug_report_body({"game": "Pokemon - Diamond · Europe · Rev 5 · ADAE", "odds": 1,
+                                "categories": ["wild", "eggs"], "message": "line one\nline two"})
+    assert "**What happened?**" in body
+    assert f"KiraPatch DS {app.__version__}" in body
+    assert "- ROM: Pokemon - Diamond · Europe · Rev 5 · ADAE" in body
+    assert "- Odds: always shiny" in body and "- Applies to: wild, eggs" in body
+    assert "line one line two" in body
+    empty = app.bug_report_body({})
+    assert "- ROM: none loaded" in empty and "- Last message: -" in empty

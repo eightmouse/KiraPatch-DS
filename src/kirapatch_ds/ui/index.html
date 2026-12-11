@@ -138,11 +138,13 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
 /* Supported games: one row per game, its tile colours, regions and revision; the loaded one lights up. */
 .games { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
-.sg { display: flex; align-items: center; gap: 11px; padding: 3px 8px; border-radius: 10px; border: 1px solid transparent;
+.sg { display: flex; align-items: center; gap: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid transparent;
   transition: background-color .3s, border-color .3s, transform .3s var(--spring); animation: enter .4s var(--ease) both; }
 .sg:hover { background: var(--surface-2); transform: translateX(2px); }
-.sg .mini { width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center; color: #fff;
+.sg .mini { width: 32px; height: 32px; border-radius: 8px; flex: none; display: grid; place-items: center; color: #fff;
   font-size: 11px; font-weight: 700; letter-spacing: -.2px; box-shadow: inset 0 1px 0 rgba(255,255,255,.3); text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+.sg .mini.icon { background: none !important; box-shadow: none; border-radius: 0; }
+.sg .mini img { width: 32px; height: 32px; display: block; image-rendering: pixelated; }
 .sg .name { flex: 1; font-size: 14px; font-weight: 600; }
 .sg .chips { display: flex; gap: 4px; }
 .sg .chips i { font-style: normal; font-size: 11px; font-weight: 650; letter-spacing: .3px; padding: 2px 7px; border-radius: 6px;
@@ -174,26 +176,28 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
   color-mix(in srgb, var(--accent) 80%, transparent) 65%, transparent); filter: blur(.4px); opacity: 0;
   animation: flare 1s .32s var(--ease) both; }
 @keyframes flare { 0% { opacity: 0; transform: scaleX(.1); } 30% { opacity: .9; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1.15); } }
-/* Twinkles: the outer layer drifts out, the inner one flips and pulses in 3D. Far ones (--z near 1) are
-   smaller, softer and drift less, so the burst has depth instead of sliding flat across the word. */
-.readout .always .tw { position: absolute; width: var(--s); height: var(--s); margin: calc(var(--s) / -2); pointer-events: none; opacity: 0;
-  filter: blur(calc(var(--z) * .8px)); animation: drift var(--t) var(--d) cubic-bezier(.15,.75,.25,1) both; }
-.readout .always .tw b { position: absolute; inset: 0; perspective: 40px; animation: flick var(--t) var(--d) ease-in-out both; }
-.readout .always .tw svg { position: relative; width: 100%; height: 100%; fill: var(--c);
-  filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 6px color-mix(in srgb, var(--c) 60%, transparent)); }
-.readout .always .tw b::before { content: ""; position: absolute; inset: 32%; border-radius: 50%; background: #fff; filter: blur(1.5px); z-index: 1; }
-@keyframes drift {
-  0% { opacity: 0; transform: translate(0, 0); }
-  12% { opacity: calc(1 - var(--z) * .45); }
-  65% { opacity: calc(1 - var(--z) * .45); }
-  100% { opacity: 0; transform: translate(calc(var(--dx) * (1 - var(--z) * .5)), calc(var(--dy) * (1 - var(--z) * .5))); } }
-@keyframes flick {
-  0%   { transform: rotateY(0deg)   rotate(0deg)   scale(.1); }
-  20%  { transform: rotateY(60deg)  rotate(35deg)  scale(1.3); }
-  36%  { transform: rotateY(150deg) rotate(60deg)  scale(.5); }
-  54%  { transform: rotateY(220deg) rotate(95deg)  scale(1.05); }
-  74%  { transform: rotateY(300deg) rotate(130deg) scale(.45); }
-  100% { transform: rotateY(360deg) rotate(170deg) scale(.1); } }
+/* The shiny burst, as when a shiny Pokemon appears: a ring of stars spirals out of the word while each
+   one twinkles, then a smaller ring spins out the other way. Each star sits at the word's centre;
+   rotate(a) translateX(r) carries it along the spiral. */
+.readout .always .sp { position: absolute; left: 50%; top: 50%; width: var(--s); height: var(--s); margin: calc(var(--s) / -2);
+  pointer-events: none; opacity: 0; animation: spiral var(--t) var(--d) cubic-bezier(.2,.7,.35,1) both; }
+.readout .always .sp b { position: absolute; inset: 0; animation: sparkle var(--t) var(--d) linear both; }
+.readout .always .sp svg { position: relative; width: 100%; height: 100%; fill: var(--c);
+  filter: drop-shadow(0 0 2px var(--c)) drop-shadow(0 0 5px color-mix(in srgb, var(--c) 60%, transparent)); }
+.readout .always .sp b::before { content: ""; position: absolute; inset: 34%; border-radius: 50%; background: #fff; filter: blur(1.2px); z-index: 1; }
+@keyframes spiral {
+  0%   { opacity: 0; transform: rotate(var(--a)) translateX(calc(var(--r) * .15)) rotate(calc(var(--a) * -1)); }
+  12%  { opacity: 1; }
+  75%  { opacity: 1; }
+  100% { opacity: 0; transform: rotate(calc(var(--a) + var(--turn))) translateX(var(--r)) rotate(calc((var(--a) + var(--turn)) * -1)); } }
+@keyframes sparkle {
+  0%   { transform: scale(.2) rotate(0deg); }
+  18%  { transform: scale(1.2) rotate(45deg); }
+  32%  { transform: scale(.55) rotate(80deg); }
+  48%  { transform: scale(1.05) rotate(120deg); }
+  64%  { transform: scale(.5) rotate(150deg); }
+  80%  { transform: scale(.9) rotate(180deg); }
+  100% { transform: scale(.15) rotate(220deg); } }
 .readout small { font-size: 18px; font-weight: 600; color: var(--muted); letter-spacing: 0; margin-right: 4px; }
 .explain { color: var(--muted); font-size: 12.5px; text-align: right; }
 .explain b { color: var(--text); font-weight: 600; }
@@ -263,8 +267,15 @@ footer { padding: 0 24px 20px; }
   transition: background-color .2s, transform .25s var(--spring); }
 .secondary:hover { background: var(--surface-2); transform: translateY(-1px); }
 .secondary:active { transform: scale(.97); }
-.legal { font-size: 11.5px; color: var(--muted); text-align: center; margin-top: 10px; }
-.legal svg { width: 12px; height: 12px; stroke: var(--ok); fill: none; stroke-width: 2.4; vertical-align: -1px; margin-right: 4px; }
+.legal { font-size: 11.5px; color: var(--muted); margin-top: 10px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.legal .why { grid-column: 2; }
+.report { justify-self: end; display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0 4px; border-radius: 6px; line-height: inherit;
+  font-size: 11.5px; color: var(--muted); cursor: pointer; transition: color .2s, background-color .2s; }
+.report:hover { color: var(--text); background: var(--surface); }
+.report svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .4s var(--spring); }
+.report:hover svg { transform: rotate(-12deg) scale(1.1); }
+.legal .why svg { width: 12px; height: 12px; stroke: var(--ok); fill: none; stroke-width: 2.4; vertical-align: -1px; margin-right: 4px; }
 
 /* Patching */
 .progress { flex: 1; display: none; }
@@ -454,7 +465,11 @@ body.browser .mock { display: flex; }
         Create patched ROM
       </button>
     </div>
-    <div class="legal"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Every shiny is made by the game's own code, from a point it could reach itself.</div>
+    <div class="legal">
+      <span class="why"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Every shiny is made by the game's own code, from a point it could reach itself.</span>
+      <button class="report" onclick="KP.report()" title="Opens a pre-filled bug report on GitHub">
+        <svg viewBox="0 0 24 24"><path d="M8 8a4 4 0 0 1 8 0M7 10h10v4a5 5 0 0 1-10 0zM12 10v9M3 13h4m10 0h4M4 7l3 3m13-3l-3 3M4 19l3-2m13 2l-3-2"/></svg>Report a bug</button>
+    </div>
   </footer>
 </div>
 
@@ -489,20 +504,19 @@ ODDS.forEach((n, i) => {           // labels sit exactly under the thumb's stops
   t.onclick = () => { slider.value = i; showOdds(); };
   $('ticks').appendChild(t);
 });
-// Twinkles around "Always": [left %, top %, size px, drift x, drift y, delay s, colour, depth 0 near .. 1 far]
-// Two waves: big near ones as the sheen passes, then smaller far ones settling.
-const GOLD = '#f2c94c', WHITE = 'var(--pale)', BLUE = 'var(--accent)';
-const ALWAYS_TWINKLES = [
-  [-2, 18, 17, -10, -10, .28, GOLD, 0], [50, -26, 15, 2, -16, .36, BLUE, 0], [106, 30, 16, 16, -4, .44, GOLD, 0],
-  [26, 110, 14, -6, 14, .50, WHITE, .1], [86, 104, 13, 10, 12, .40, BLUE, .1],
-  [18, -20, 9, -6, -10, .62, WHITE, .7], [78, -16, 8, 6, -10, .70, GOLD, .8], [118, 70, 7, 10, 6, .78, WHITE, .9],
-  [-4, 74, 8, -6, 6, .74, BLUE, .8], [60, 118, 7, 2, 10, .86, GOLD, .9], [38, -8, 6, 0, -8, .95, WHITE, 1],
-];
+// The shiny burst around "Always": two rings of stars spiralling out of the word, the second smaller,
+// later and turning the other way. [count, radius px, size px, turn deg, start delay s, duration s, first angle deg]
+const GOLD = '#f2c94c', PALE = 'var(--pale)', BLUE = 'var(--accent)';
+const SHINY_RINGS = [[8, 62, 15, 150, .22, 1.15, 0], [6, 42, 10, -170, .48, 1.05, 30]];
+const RING_COLOURS = [GOLD, PALE, BLUE, PALE];
+function shinyBurst() {
+  return SHINY_RINGS.map(([count, r, s, turn, d, t, first], ring) => Array.from({ length: count }, (_, i) =>
+    `<i class="sp" style="--a:${first + i * 360 / count}deg;--r:${r}px;--s:${s}px;--turn:${turn}deg;--d:${(d + i * .025).toFixed(3)}s;` +
+    `--t:${t}s;--c:${RING_COLOURS[(i + ring) % RING_COLOURS.length]}"><b>${TWINKLE}</b></i>`).join('')).join('');
+}
 function readoutHTML(n) {
   if (n > 1) return '<small>1 in</small>' + n;
-  const tw = reduced ? '' : ALWAYS_TWINKLES.map(([x, y, sz, dx, dy, d, c, z]) =>
-    `<i class="tw" style="left:${x}%;top:${y}%;--s:${sz}px;--dx:${dx}px;--dy:${dy}px;--d:${d}s;--t:${(1.05 + z * .45).toFixed(2)}s;--c:${c};--z:${z}"><b>${TWINKLE}</b></i>`).join('');
-  return '<span class="always">Always' + tw + '</span>';
+  return '<span class="always">Always' + (reduced ? '' : shinyBurst()) + '</span>';
 }
 function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as 2 -> 16
   const from = shown, t0 = performance.now(), dur = 260;
@@ -666,6 +680,13 @@ window.KP = {
     if (chosen) { output = chosen; customOutput = true; updateOutput(); }
   },
   help() { if (api) api.open_help(); },
+  report() {      // only what helps fix it: the game, odds, switches and the last message. No file paths.
+    if (!api) return;
+    const game = rom ? [rom.title, rom.detail].filter(Boolean).join(' · ') + (rom.supported ? '' : ' (not supported)') : '';
+    const failed = $('bar').classList.contains('state-error');
+    api.report_bug({ game, odds: odds(), categories: activeCategories(),
+                     message: failed ? $('errorText').textContent : (rom && rom.message) || '' });
+  },
 };
 
 // Dragging a file over the window lights the drop zone; the app reads the dropped file.
@@ -676,18 +697,30 @@ document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; KP.setDragging(false); });
 
 // ---------------------------------------------------------------- start
+let supportedList = [], gameIcons = {};       // each game's own icon, from the user's dumps (see app.known_icons)
+function miniHTML(g) {
+  const [a, b, c] = g.colors, icon = gameIcons[g.game];
+  return icon ? `<span class="mini icon"><img src="${icon}" alt=""></span>`
+    : `<span class="mini" style="background:linear-gradient(145deg, ${a}, ${b} 55%, ${c})">${g.letter}</span>`;
+}
 function renderSupported(list) {
+  supportedList = list;
   $('supported').innerHTML = list.map((g, i) => {
-    const [a, b, c] = g.colors;
     const chips = g.regions.map(r => `<i>${r}</i>`).join('') + (g.on ? '' : '<i>soon</i>');
     return `<div class="sg${g.on ? '' : ' soon'}" data-game="${g.game}" style="animation-delay:${.12 + i * .05}s">` +
-      `<span class="mini" style="background:linear-gradient(145deg, ${a}, ${b} 55%, ${c})">${g.letter}</span>` +
+      miniHTML(g) +
       `<span class="name">${g.game}</span><span class="chips">${chips}</span><span class="rev">${g.revision}</span></div>`;
   }).join('');
   markLoaded();
 }
-function markLoaded() {          // light up the loaded game's row
+function markLoaded() {          // light up the loaded game's row, and give it the game's icon
   const name = rom && rom.supported ? rom.title.replace(/^Pokemon - /, '') : '';
+  const game = rom && rom.icon && supportedList.find(g => 'Pokemon - ' + g.game === rom.title);
+  if (game && gameIcons[game.game] !== rom.icon) {
+    gameIcons[game.game] = rom.icon;
+    const row = document.querySelector(`.sg[data-game="${game.game}"]`);
+    if (row) row.querySelector('.mini').outerHTML = miniHTML(game);
+  }
   document.querySelectorAll('.sg').forEach(r => r.classList.toggle('cur', r.dataset.game === name));
 }
 function applySettings(info) {
@@ -695,6 +728,7 @@ function applySettings(info) {
   const i = ODDS.indexOf(info.odds); slider.value = i < 0 ? 6 : i;
   const on = new Set(info.categories || CATS);
   document.querySelectorAll('.cv').forEach(cv => cv.classList.toggle('off', !on.has(cv.dataset.cat)));
+  gameIcons = info.icons || {};
   renderSupported(info.supported);
   if (info.logo) $('logo').src = info.logo;
   if (info.version) $('version').textContent = 'v' + info.version;

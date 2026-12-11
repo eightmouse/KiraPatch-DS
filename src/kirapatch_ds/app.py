@@ -14,17 +14,20 @@ import ctypes
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlencode
 
 from . import __version__
 from . import diamond_wild as dw
-from .banner import icon_png
+from .banner import icon_png, read_icon
 
 APP_NAME = "KiraPatch DS"
+ISSUES_URL = "https://github.com/eightmouse/KiraPatch-DS/issues/new"
 WINDOW_BG = {"light": "#FFFFFF", "dark": "#141417"}
 ODDS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)   # 8192 is the game's own
 MAX_ROM_BYTES = 256 * 1024 * 1024
@@ -71,6 +74,31 @@ def coverage(game) -> tuple[dict, str]:
     family = "johto" if game.entries is not None else "sinnoh"
     available = set(game.categories or dw.CATEGORIES)
     return ({k: (v if k in available else None) for k, v in COVERAGE[family].items()}, COVER_NOTE[family])
+
+
+def data_url(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def known_icons(settings: dict) -> dict:
+    """Each game's own menu icon, by name ("Diamond"), for the Supported games list.
+
+    No game art ships with the app: icons come from the user's dumps, remembered from ROMs
+    they load and picked up from the folder they last opened (only each file's banner is read).
+    """
+    icons = dict(settings.get("icons") or {})
+    folder = settings.get("last_folder")
+    if folder and len(icons) < len(SERIES):
+        try:
+            files = sorted(Path(folder).glob("*.nds"))[:60]
+        except OSError:
+            files = []
+        for path in files:
+            found = read_icon(path)
+            series = SERIES.get(found[0][:3]) if found else None
+            if series and series[0] not in icons:
+                icons[series[0]] = data_url(found[1])
+    return icons
 
 
 def resource_path(*parts: str) -> Path:
@@ -122,9 +150,10 @@ def inspect_rom(path: Path) -> dict:
         item["message"] = f"Couldn't read this file ({error.strerror or error})."
         return item
     code = data[0x0C:0x10].decode("ascii", "replace")
+    item["code"] = code
     icon = icon_png(data)              # the game's own menu icon, from the user's dump
     if icon:
-        item["icon"] = "data:image/png;base64," + base64.b64encode(icon).decode("ascii")
+        item["icon"] = data_url(icon)
     revision = data[0x1E]
     sha1 = hashlib.sha1(data).hexdigest()
     item["sha1"] = f"{sha1[:12]}…{sha1[-8:]}"
@@ -145,6 +174,31 @@ def inspect_rom(path: Path) -> dict:
     else:
         item["message"] = "This isn't one of the Pokemon DS games KiraPatch DS knows."
     return item
+
+
+def bug_report_body(context: dict) -> str:
+    """The issue text: questions to answer, then what helps fix it (no file paths)."""
+    def text(key: str, limit: int = 160) -> str:
+        return " ".join(str(context.get(key) or "").split())[:limit]
+
+    odds = int(context.get("odds") or 0)
+    categories = [str(c)[:20] for c in (context.get("categories") or [])][:10]
+    details = "\n".join([
+        f"- KiraPatch DS {__version__}",
+        f"- Windows {platform.release()} ({platform.version()})",
+        "- ROM: " + (text("game") or "none loaded"),
+        "- Odds: " + ("always shiny" if odds == 1 else f"1 in {odds}"),
+        "- Applies to: " + (", ".join(categories) if categories else "-"),
+        "- Last message: " + (text("message", 200) or "-"),
+    ])
+    return (
+        "**What happened?**\n\n\n"
+        "**What did you expect?**\n\n\n"
+        "**Emulator or console, and where in the game (route, starter, egg...)**\n\n\n"
+        "**Steps to reproduce**\n1. \n\n"
+        "(Saves or screenshots help a lot: drag them into this box.)\n\n"
+        "---\n" + details + "\n"
+    )
 
 
 class Api:
@@ -168,9 +222,24 @@ class Api:
             "odds": self._settings.get("odds", 64),
             "categories": self._settings.get("categories", sorted(dw.CATEGORIES)),
             "supported": SUPPORTED,
+            "icons": self._remember_icons(known_icons(self._settings)),
             "logo": "data:image/png;base64," + base64.b64encode(logo.read_bytes()).decode("ascii") if logo.exists() else "",
-            "startup": inspect_rom(self._startup[0]) if self._startup else None,
+            "startup": self._inspect(self._startup[0]) if self._startup else None,
         }
+
+    def _remember_icons(self, icons: dict) -> dict:
+        if icons != self._settings.get("icons"):
+            self._settings["icons"] = icons
+            save_settings(self._settings)
+        return icons
+
+    def _inspect(self, path: Path) -> dict:
+        """inspect_rom, keeping the game's icon for the Supported games list."""
+        item = inspect_rom(path)
+        series = SERIES.get(item.get("code", "")[:3])
+        if series and item["icon"]:
+            self._remember_icons({**(self._settings.get("icons") or {}), series[0]: item["icon"]})
+        return item
 
     def pick_rom(self) -> dict | None:
         import webview
@@ -183,10 +252,10 @@ class Api:
         path = Path(chosen[0])
         self._settings["last_folder"] = str(path.parent)
         save_settings(self._settings)
-        return inspect_rom(path)
+        return self._inspect(path)
 
     def inspect(self, path: str) -> dict:
-        return inspect_rom(Path(path))
+        return self._inspect(Path(path))
 
     def default_output(self, rom: str, odds: int) -> str:
         return str(default_output(Path(rom), int(odds)))
@@ -244,6 +313,12 @@ class Api:
             subprocess.Popen(["explorer", "/select,", str(target)])
         elif target.parent.exists():
             webbrowser.open(target.parent.as_uri())
+
+    def report_bug(self, context: dict) -> None:
+        """Open a pre-filled GitHub issue in the browser. Nothing is sent from here:
+        the person sees the text, edits it and submits it themselves."""
+        webbrowser.open(ISSUES_URL + "?" + urlencode(
+            {"title": "Bug: ", "body": bug_report_body(context), "labels": "bug"}))
 
     def open_help(self) -> None:
         webbrowser.open("https://github.com/eightmouse/KiraPatch-DS#how-it-works")
@@ -339,7 +414,7 @@ def on_loaded(window, api: Api) -> None:
         files = (event.get("dataTransfer") or {}).get("files") or []
         paths = [f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")]
         if paths:
-            window.evaluate_js(f"KP.loaded({json.dumps(inspect_rom(Path(paths[0])))})")
+            window.evaluate_js(f"KP.loaded({json.dumps(api._inspect(Path(paths[0])))})")
 
     window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
     theme = api._settings.get("theme")
