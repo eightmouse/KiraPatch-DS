@@ -47,10 +47,14 @@ The `patch` command of the command-line tool still builds the experimental patch
 
 ### Patcher app
 
+New here? The [user guide](docs/GUIDE.md) walks through everything: getting the app, checking your game, choosing odds, and keeping your save.
+
 ```powershell
 pip install -r requirements-gui.txt
 python kirapatch_ds_gui.py
 ```
+
+To build the standalone `dist\KiraPatch DS.exe` (needs PyInstaller and Pillow): run `build_standalone.bat`.
 
 Drop a ROM on the window (or click to choose one), pick the odds and what they apply to, then press **Create patched ROM**. The patched copy is saved next to your ROM, for example `Pokemon - Diamond Version (Europe) (Rev 5) [1 in 64].nds`; your original is never changed. It uses the Edge WebView2 runtime that comes with Windows 10 and 11.
 
