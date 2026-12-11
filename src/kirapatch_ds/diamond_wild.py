@@ -481,8 +481,8 @@ def helpers_for(game: Game) -> dict:
     return {n: (game.at(s), game.at(e), {game.at(k): v for k, v in r.items()}) for n, (s, e, r) in HELPERS.items()}
 
 
-CODE_SIZE = 0x600                 # hook code and literals; the copies follow
-OWN_CODE_SIZE = 0x800             # the same for a game with its own entries (HeartGold, SoulSilver)
+CODE_SIZE = 0x700                 # hook code and literals; the copies follow
+OWN_CODE_SIZE = 0x900             # the same for a game with its own entries (HeartGold, SoulSilver)
 
 
 def code_size(game: "Game") -> int:
@@ -717,7 +717,7 @@ class _ArmBlock:
 
 
 def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RNG_STATE,
-                    with_ivs: bool = False) -> None:
+                    with_ivs: bool = False, mt: tuple[int, int, int] | None = None) -> None:
     """Stand-ins for the dry runs' two hot spots; same results, verified on the harness.
 
     fast_nature: GetNatureFromPersonality(pid) = pid % 25.
@@ -765,6 +765,8 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_pop(0x41F0))                    # pop {r4-r8,lr}
     a.op(ARM_BX_LR)
     a.finish()
+    if mt is not None:
+        _emit_fast_mt(t, vars_address, *mt)
     if not with_ivs:
         return
 
@@ -804,6 +806,87 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_str(3, 2))                      # reached
     a.op(arm_pop(0x41F0))
     a.op(ARM_BX_LR)
+    a.finish()
+
+
+MT_MAG = 0x9908B0DF
+MT_UPPER = 0xE2000102       # and r0,r0,#0x80000000
+MT_LOWER = 0xE3C11102       # bic r1,r1,#0x80000000
+
+
+def _emit_fast_mt(t: ThumbPatchBuilder, vars_address: int, mt_state: int, mt_index: int, mt_random: int) -> None:
+    """stub_mt_counted: MTRandom for the daycare dry runs, counted (vars+0x10).
+
+    The game's own Mersenne Twister (math_util.c), in ARM: the same twist over all 624 words
+    when the index reaches 624, the same tempering, on the game's own state and index, so the
+    MT ends exactly where the game's function would leave it. The game's Thumb version spends
+    about 70 instructions per twisted word; an Everstone search draws ~25 times per candidate.
+    An unseeded MT (index above 624) is left to the game's own function.
+    """
+    a = _ArmBlock(t, "stub_mt_counted")
+    a.op(arm_push(0x41F0))                   # push {r4-r8,lr}
+    a.ldr_literal(4, mt_state)
+    a.ldr_literal(5, mt_index)
+    a.op(arm_ldr(6, 5))                      # r6 = index
+    a.ldr_literal(3, MT_WORDS)
+    a.op(arm_cmp(6, 3))
+    a.b(0x3, "mt_temper")                    # blo: a word left
+    a.b(0x8, "mt_game")                      # bhi: unseeded, the game's own function
+    a.ldr_literal(8, MT_MAG)
+    a.op(arm_mov(7, 4))                      # p = &mt[0]
+    a.ldr_literal(1, 4 * 397)
+    a.op(arm_add(6, 4, 1))                   # q = &mt[397]
+    a.ldr_literal(3, MT_WORDS - 397)
+
+    def twist_word(next_from_p: bool) -> None:
+        a.op(arm_ldr(0, 7))                  # mt[i]
+        a.op(arm_ldr(1, 7, 4) if next_from_p else arm_ldr(1, 4))   # mt[i+1] (mt[0] for the last word)
+        a.op(MT_UPPER)
+        a.op(MT_LOWER)
+        a.op(arm_orr(0, 0, 1))               # y
+        a.op(0xE4962004 if next_from_p else arm_ldr(2, 6))          # ldr r2,[q],#4 / ldr r2,[q]
+        a.op(_arm_dp(0b0001, 2, 2, 0, LSR, 1))                       # eor r2,r2,y,lsr #1
+        a.op(0xE3100001)                     # tst y,#1
+        a.op(0x10222008)                     # eorne r2,r2,r8 (MAG)
+
+    a.here("mt_twist_a")                     # i = 0..226: q runs from mt[397]
+    twist_word(True)
+    a.op(0xE4872004)                         # str r2,[p],#4
+    a.op(0xE2533001)                         # subs r3,r3,#1
+    a.b(0x1, "mt_twist_a")
+    a.op(arm_mov(6, 4))                      # i = 227..622: q runs from mt[0]
+    a.ldr_literal(3, 396)
+    a.here("mt_twist_b")
+    twist_word(True)
+    a.op(0xE4872004)
+    a.op(0xE2533001)
+    a.b(0x1, "mt_twist_b")
+    twist_word(False)                        # i = 623: next is mt[0], q is mt[396]
+    a.op(arm_str(2, 7))
+    a.op(arm_mov_imm(6, 0))                  # index = 0
+    a.here("mt_temper")
+    a.op(0xE7940106)                         # ldr r0,[mt, index, lsl #2]
+    a.op(0xE2866001)                         # add r6,r6,#1
+    a.op(arm_str(6, 5))
+    a.op(_arm_dp(0b0001, 0, 0, 0, LSR, 11))  # y ^= y >> 11
+    a.ldr_literal(2, 0x9D2C5680)
+    a.op(_arm_dp(0b0000, 1, 2, 0, LSL, 7))   # (y << 7) & 0x9D2C5680
+    a.op(_arm_dp(0b0001, 0, 0, 1))           # eor r0,r0,r1
+    a.ldr_literal(2, 0xEFC60000)
+    a.op(_arm_dp(0b0000, 1, 2, 0, LSL, 15))  # (y << 15) & 0xEFC60000
+    a.op(_arm_dp(0b0001, 0, 0, 1))           # eor r0,r0,r1
+    a.op(_arm_dp(0b0001, 0, 0, 0, LSR, 18))  # y ^= y >> 18
+    a.here("mt_count")
+    a.ldr_literal(1, vars_address)
+    a.op(arm_ldr(2, 1, 0x10))
+    a.op(0xE2822001)                         # add r2,r2,#1
+    a.op(arm_str(2, 1, 0x10))
+    a.op(arm_pop(0x41F0))
+    a.op(ARM_BX_LR)
+    a.here("mt_game")
+    a.ldr_literal(12, mt_random | 1)
+    a.op(0xE12FFF3C)                         # blx r12
+    a.b(0xE, "mt_count")
     a.finish()
 
 
@@ -1018,14 +1101,6 @@ def _emit_daycare_search(t: ThumbPatchBuilder, at=lambda a: a) -> None:
     t.emit_halfword(0x3A01)                 # subs r2,#1
     t.emit_b_cond("ne", "mt_copy_loop")
     t.emit_halfword(0xBD70)                 # pop {r4-r6,pc}
-    t.label("stub_mt_counted")              # MTRandom in the dry run: the real draw, counted
-    t.emit_halfword(0xB500)                 # push {lr}
-    t.emit_bl(at(MT_RANDOM))
-    t.emit_ldr_literal(1, "mtlit_vars")
-    t.emit_halfword(0x690A)                 # ldr r2,[r1,#0x10]
-    t.emit_halfword(0x3201)                 # adds r2,#1
-    t.emit_halfword(0x610A)                 # str r2,[r1,#0x10]
-    t.emit_halfword(0xBD00)                 # pop {pc}
     # The parents' data, read through the game's own functions once per search:
     # each read decrypts the Pokemon, and the parents don't change during a search.
     t.label("stub_box_gender")              # GetBoxMonGender(mon)
@@ -1355,7 +1430,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
     for label, value in literals:
         t.label("mt" + label)
         t.emit_word(value)
-    _emit_fast_math(t, layout.vars, A(RNG_STATE), with_ivs="fast_create_with_nature_ivs" in used)
+    _emit_fast_math(t, layout.vars, A(RNG_STATE), with_ivs="fast_create_with_nature_ivs" in used,
+                    mt=(A(MT_STATE), game.mt_index, A(MT_RANDOM)) if "stub_mt_counted" in used else None)
     code = t.build(BLOCK_START)
     if len(code) > code_size(game):
         raise ValueError("hook code overlaps the copied functions")
