@@ -12,6 +12,14 @@ Two things to keep in mind:
   For example, Diamond (Europe) (Rev 5) has `13` in that byte. Only the
   checksum identifies a revision.
 
+Since 1.1, a dump that isn't listed here is still patched when its program
+(the ARM9 binary and every overlay, decompressed) is byte for byte that of a
+listed dump: `PROGRAMS` in `src/kirapatch_ds/diamond_wild.py` holds those
+fingerprints. The US Diamond, Pearl, HeartGold and SoulSilver dumps share their
+program with the European ones; the US Platinum differs in overlay 94 (the
+intro) and is listed by its own checksum. `tools/add_dump.py` tells which case a
+new dump is.
+
 ## Dumps I have
 
 | No-Intro name | Serial | Header `0x1E` | CRC32 | MD5 | SHA-1 | No-Intro check | Patch support |

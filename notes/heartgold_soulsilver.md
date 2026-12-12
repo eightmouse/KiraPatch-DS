@@ -55,3 +55,11 @@ Bench: `check_hgss.py` (wild, Safari, contest, gifts, roamers, scripted) and `ch
 - Wild encounters: 4 shiny in the first 15, then odds that looked right; no pauses or freezes.
 - Starters: after the register fix, about half the starters shiny over many resets (1 or 2 of the 3 balls each time).
 - PKHeX.Core 26.3.6.0 (`tools/pkhex_check_save.py`, reads SAV4HGSS): shiny Totodile L5 (Static Encounter, Method 1), shiny Pidgey L2 and L4 and shiny Sentret L2 (Wild Encounter, Grass, Method 1): all legal. The unpatched-ROM save's Cyndaquil is legal too.
+
+## Search cost (1.1)
+
+Safari Zone grass at 1/2, HeartGold EU, measured by basic-block sizes on the harness: mean 8.7M, worst 13.2M instructions before; mean 7.0M, worst 10.6M after.
+
+- The personality loop (`_emit_nature_loop`, all games) tests `pid % 25 == nature` as a divisibility check: `((pid - n) * INV25) mod 2^32 <= (2^32 - 1 - n) // 25`. `x -> (x - n) * INV25` is a bijection of the 32-bit numbers that sends `n + 25k` to `k`, so exactly the right pids pass. 9 instructions a roll instead of 12.
+- `fast_div` stands in for the library's signed division (`0x020F2998`, quotient r0, remainder r1) in `getWildMonNature` and the Safari copy: the hot divisors are 25 (natures, ~24,000 calls in three Safari searches) and 10 (the Safari copy's own roll, ~7,800); both by an exact reciprocal, anything else goes to the game's routine. The copies reach the routine with `blx`; a redirected `blx` becomes a `bl` to the Thumb entry of the stand-in.
+- What's left is the game's own work: about 3 creations per candidate (CreateMonWithNature: ~25 personality rolls each), then the copied loop's six IV reads per creation.

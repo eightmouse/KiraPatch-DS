@@ -13,11 +13,11 @@ Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that 
 </picture>
 
 > [!NOTE]
-> **1.0.0** is out. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be shiny the KiraPatch way. Get `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and see the [user guide](docs/GUIDE.md). [What's New](#whats-new).
+> **1.1.0** is the current version. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be shiny the KiraPatch way. Get `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and see the [user guide](docs/GUIDE.md). [What's New](#whats-new).
 
 ## What's New
 
-**1.0.0:** the first full release. A standalone Windows app, a user guide, faster shiny searches, a bug report button, and a polished look. Tested on the bench across all five games and in a playthrough. [Notes](docs/RELEASE_NOTES_1.0.0.md)
+**1.1.0:** shorter pauses in the Safari Zone and the Bug-Catching Contest, and faster wild searches in HeartGold and SoulSilver. Dumps with the same program as a checked one now work on their own, and unsupported dumps get an **Ask for support** button. Plus a smooth odds slider, an update notice, and a contributor tool for adding dumps. [Notes](docs/RELEASE_NOTES_1.1.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -41,7 +41,9 @@ Every game is checked on a test bench that runs its own code: each Pokemon the p
 
 The US and English European dumps run identical code, so each US dump uses its European twin's profile under its own checksum.
 
-The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
+The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. A dump whose program (the ARM9 binary and every overlay) is byte for byte a checked dump's is patched the same way under its own checksum. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
+
+Have a dump that isn't supported? Press **Ask for support** in the app, or add it yourself: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 **Coming next:**
 
@@ -96,6 +98,7 @@ python tools/build_wild_test.py --odds 64
 - `tools/check_hgss.py`: the same for HeartGold and SoulSilver: wild, Safari Zone, Bug-Catching Contest, roamers, gifts, starters
 - `tools/brand/capture_gif.py`: records the README GIFs from the app's own page
 - `tools/map_game.py`: derives another game's addresses from Diamond's, refusing gaps and contradictions
+- `tools/add_dump.py`: tells a contributor whether a dump can be supported and what it takes (see CONTRIBUTING.md)
 - `tools/pkhex_check_save.py`: checks every Pokemon in a save with PKHeX.Core, headless and read-only
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond
 - `tests/`: unit tests (`python -m pytest`)

@@ -100,3 +100,23 @@ def test_bug_report_body_has_details_and_no_paths() -> None:
     assert "line one line two" in body
     empty = app.bug_report_body({})
     assert "- ROM: none loaded" in empty and "- Last message: -" in empty
+
+
+def test_support_request_has_the_dump_details_and_no_paths() -> None:
+    issue = app.support_request({"game": "Diamond", "code": "ADAF", "version": 0,
+                                 "sha1": "a" * 40, "program": "b" * 40})
+    assert issue["title"] == "Support: Pokemon Diamond (ADAF, version 0)"
+    assert issue["labels"] == "dump support"
+    body = issue["body"]
+    assert "- Game code: ADAF" in body and "- SHA-1: " + "a" * 40 in body and "- Program fingerprint: " + "b" * 40 in body
+    assert "\\" not in body and ".nds" not in body
+
+
+def test_newer_release_compares_versions() -> None:
+    release = {"tag_name": "v1.2.0", "html_url": "https://github.com/eightmouse/KiraPatch-DS/releases/tag/v1.2.0"}
+    assert app.newer_release(release, "1.1.0") == {"version": "1.2.0", "url": release["html_url"]}
+    assert app.newer_release(release, "1.2.0") is None
+    assert app.newer_release(release, "1.10.0") is None
+    assert app.newer_release({"tag_name": "v1.10.0", "html_url": "x"}, "1.9.0")["url"].endswith("/releases/latest")
+    assert app.newer_release({**release, "prerelease": True}, "1.0.0") is None
+    assert app.newer_release({"tag_name": "nightly"}, "1.0.0") is None

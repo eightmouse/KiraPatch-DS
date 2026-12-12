@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import struct
 from dataclasses import dataclass, field, replace
 
 from .patcher import ThumbPatchBuilder, encode_thumb_bl
@@ -215,6 +216,7 @@ class Game:
     entries: tuple | None = None
     helpers: dict | None = None
     categories: dict | None = None
+    base: str = ""                # a twin's: the key of the profile whose program it runs (its bench is that one's)
 
     def at(self, address: int) -> int:
         """Where Diamond's `address` is in this game."""
@@ -334,6 +336,7 @@ HGSS_GENERATE_BUG_CONTEST = 0x02247ED8
 HGSS_GENERATE_SINGLE = 0x02247F30      # FieldSystem_GenerateSingleWildPokemon: scripted battles
 HGSS_CREATE = 0x02247A18               # generateWildNonShinyAndAddToParty: every wild Pokemon
 HGSS_WILD_NATURE = 0x02247854          # getWildMonNature (Synchronize)
+HGSS_DIV = 0x020F2998                  # the library's signed division: r0 / r1, quotient r0, remainder r1
 HGSS_ADD_TO_BATTLE = 0x0224855C        # addGeneratedMonToBattleSetupParty (held item, Unown form, party)
 HGSS_SLOT_ABILITY_CHECK = 0x02248150   # EncounterSlot_AbilityInfluenceOnSlotChoiceCheck (Magnet Pull, Static)
 HGSS_SLOT_TYPE_PICK = 0x022480C0       # chooseAbilityCoercedSlot
@@ -375,7 +378,8 @@ HGSS_ENTRIES = (
     # first Pokemon. Creation repeats up to 4 times until one IV is 31 (forceOnePerfectIV).
     Entry("safari", HGSS_GENERATE_SAFARI, HGSS_GENERATE_BUG_CONTEST, bytes.fromhex("f0b587b0071c"), 0x14, 3, 4, None,
           {HGSS_SAFARI_LOAD_SLOTS: "stub_safari_slots", _H[HEAP_FREE]: "stub_nothing", HGSS_CREATE: "create_perfect",
-           HGSS_SLOT_ABILITY_CHECK: "slot_ability_check", HGSS_ABILITY_SUPPRESS: "ability_suppress"}),
+           HGSS_SLOT_ABILITY_CHECK: "slot_ability_check", HGSS_ABILITY_SUPPRESS: "ability_suppress",
+           HGSS_DIV: "fast_div"}),
     # The contest's slot and level rolls (BugContest_GetEncounterSlot, in the contest's overlay) run
     # as the game's own, allocating and freeing their slot as the game does.
     Entry("bug_contest", HGSS_GENERATE_BUG_CONTEST, HGSS_GENERATE_SINGLE, bytes.fromhex("78b583b00e1c"), 0x14, 3, 4, None,
@@ -430,7 +434,7 @@ HGSS_HELPERS = {
         _H[CREATE_WITH_GENDER_NATURE_LETTER]: "create_with_gender_nature_letter", _H[SET_MON_DATA]: "stub_set_mon_data",
         HGSS_ADD_TO_BATTLE: "stub_add_to_battle", _H[HEAP_FREE]: "stub_nothing",
         _H[CREATE_WITH_NATURE]: "fast_create_with_nature_ivs"}),
-    "wild_nature": (HGSS_WILD_NATURE, 0x022478A4, {_H[GET_MON_DATA]: "stub_mon_data"}),
+    "wild_nature": (HGSS_WILD_NATURE, 0x022478A4, {_H[GET_MON_DATA]: "stub_mon_data", HGSS_DIV: "fast_div"}),
     "create_with_gender_nature_letter": (_H[CREATE_WITH_GENDER_NATURE_LETTER], _H[GEN_PERSONALITY_BY_GENDER_NATURE], {
         _H[CREATE_MON]: "stub_create_mon", _H[GEN_PERSONALITY_BY_GENDER_NATURE]: "gen_personality"}),
     "gen_personality": (_H[GEN_PERSONALITY_BY_GENDER_NATURE], 0x0206E21C, {_H[GET_MON_BASE_STAT]: "stub_base_stat"}),
@@ -452,20 +456,66 @@ SOULSILVER_EU = Game("soulsilver", "Pokemon - SoulSilver Version (Europe)", "27a
 # English releases (they share the game codes; the header's revision byte and a few data files,
 # mostly text, differ). Each is still its own profile, found by its own checksum, and the patcher
 # checks every function it touches against the dump's own bytes.
-DIAMOND_US = replace(DIAMOND_EU_REV5, key="diamond-us", name="Pokemon - Diamond Version (USA) (Rev 5)",
-                     sha1="a46233d8b79a69ea87aa295a0efad5237d02841e")
-PEARL_US = replace(PEARL_EU_REV5, key="pearl-us", name="Pokemon - Pearl Version (USA) (Rev 5)",
-                   sha1="99083bf15ec7c6b81b4ba241ee10abd9e80999ac")
-PLATINUM_US = replace(PLATINUM_EU, key="platinum-us", name="Pokemon - Platinum Version (USA)",
-                      sha1="ce81046eda7d232513069519cb2085349896dec7")
-HEARTGOLD_US = replace(HEARTGOLD_EU, key="heartgold-us", name="Pokemon - HeartGold Version (USA)",
-                       sha1="4fcded0e2713dc03929845de631d0932ea2b5a37")   # the dump pret's pokeheartgold rebuilds
-SOULSILVER_US = replace(SOULSILVER_EU, key="soulsilver-us", name="Pokemon - SoulSilver Version (USA)",
-                        sha1="f8dc38ea20c17541a43b58c5e6d18c1732c7e582")
+def twin(game: Game, key: str, name: str, sha1: str) -> Game:
+    """Another dump of `game`'s code: its profile under its own checksum (tools/add_dump.py finds these)."""
+    return replace(game, key=key, name=name, sha1=sha1, base=game.base or game.key)
+
+
+DIAMOND_US = twin(DIAMOND_EU_REV5, "diamond-us", "Pokemon - Diamond Version (USA) (Rev 5)",
+                  "a46233d8b79a69ea87aa295a0efad5237d02841e")
+PEARL_US = twin(PEARL_EU_REV5, "pearl-us", "Pokemon - Pearl Version (USA) (Rev 5)",
+                "99083bf15ec7c6b81b4ba241ee10abd9e80999ac")
+PLATINUM_US = twin(PLATINUM_EU, "platinum-us", "Pokemon - Platinum Version (USA)",
+                   "ce81046eda7d232513069519cb2085349896dec7")
+HEARTGOLD_US = twin(HEARTGOLD_EU, "heartgold-us", "Pokemon - HeartGold Version (USA)",
+                    "4fcded0e2713dc03929845de631d0932ea2b5a37")   # the dump pret's pokeheartgold rebuilds
+SOULSILVER_US = twin(SOULSILVER_EU, "soulsilver-us", "Pokemon - SoulSilver Version (USA)",
+                     "f8dc38ea20c17541a43b58c5e6d18c1732c7e582")
 
 GAMES = {g.sha1: g for g in (DIAMOND_EU_REV5, PEARL_EU_REV5, PLATINUM_EU, HEARTGOLD_EU, SOULSILVER_EU,
                              DIAMOND_US, PEARL_US, PLATINUM_US, HEARTGOLD_US, SOULSILVER_US)}
 GAMES_BY_KEY = {g.key: g for g in GAMES.values()}
+
+# Program fingerprints (program_fingerprint): the ARM9 binary and every overlay, decompressed. A dump
+# whose fingerprint is one of these runs, byte for byte, the program of a dump checked on the bench,
+# so it is patched the same way under its own checksum, whatever its data files (text, maps) hold.
+PROGRAMS = {
+    "67c7386830d73f421c4bfcfaf97acad8d7051eb6": "diamond",       # Diamond EU and US, Rev 5
+    "6172c0a482150008a57020bba0c17dce25206fd1": "pearl",         # Pearl EU and US, Rev 5
+    "66e564159dce8f390f50ba6d94b69b9edcef36c2": "platinum",      # Platinum EU
+    "132ea9d888e804a36086d5e1a85f0e05715beda6": "platinum-us",   # Platinum US (overlay 94 differs from EU)
+    "dd9ef3543d84104302412f8a9940a121ee2afe31": "heartgold",     # HeartGold EU and US
+    "ddf3d05046f275d2f3e51b0f67b03c4bc66d9635": "soulsilver",    # SoulSilver EU and US
+}
+# The game code's last letter is the language: English releases (US and European) share "E".
+LANGUAGES = {"E": "English", "P": "English", "D": "German", "F": "French", "I": "Italian", "S": "Spanish",
+             "J": "Japanese", "K": "Korean"}
+
+
+def program_fingerprint(rom: bytes) -> str:
+    image = RomImage(rom)
+    digest = hashlib.sha1(image.arm9_code)
+    for overlay in range(image.u32(0x54) // 32):
+        digest.update(image.overlay_code(overlay)[1])
+    return digest.hexdigest()
+
+
+def game_for(rom: bytes, sha1: str | None = None) -> Game | None:
+    """The profile for a dump: a supported one by checksum, or a twin by program fingerprint, or None."""
+    sha1 = sha1 or hashlib.sha1(rom).hexdigest()
+    if sha1 in GAMES:
+        return GAMES[sha1]
+    try:
+        base = PROGRAMS.get(program_fingerprint(rom))
+    except (ValueError, IndexError, struct.error):
+        return None
+    if base is None:
+        return None
+    code, revision = rom[0x0C:0x10].decode("ascii", "replace"), rom[0x1E]
+    series = GAMES_BY_KEY[base].name.split(" (")[0]
+    language = LANGUAGES.get(code[3:], f"code {code}")
+    name = f"{series} ({language}, version {revision})"
+    return twin(GAMES_BY_KEY[base], f"{base.removesuffix('-us')}-{code.lower()}-v{revision}", name, sha1)
 
 
 def entries_for(game: Game) -> tuple[Entry, ...]:
@@ -657,6 +707,10 @@ def _emit_entry(t: ThumbPatchBuilder, e: Entry) -> None:
 # ---- A few ARM-mode instructions, for the two hot loops (Thumb on the ARM9 has no
 # multiply-high, so `x % 25` there needs the game's slow software division).
 NATURE_MAGIC, NATURE_SHIFT = 0x51EB851F, 3   # floor(x / 25) == (x * MAGIC) >> 35 for every 32-bit x
+# pid % 25 == n  <=>  ((pid - n) * INV25) mod 2^32 <= (2^32 - 1 - n) // 25. x -> (x - n) * INV25 is a
+# bijection of the 32-bit numbers that sends n + 25k to k, so exactly those pids land at or under the bound.
+INV25 = 0xC28F5C29                            # 25 * INV25 == 1 mod 2^32
+NATURE_BOUND = 0x0A3D70A3                     # (2^32 - 1 - n) // 25 for n <= 20; one less for n = 21..24
 LSL, LSR = 0, 1
 
 
@@ -671,6 +725,7 @@ def arm_sub(rd, rn, rm): return _arm_dp(0b0010, rd, rn, rm)
 def arm_cmp(rn, rm): return _arm_dp(0b1010, 0, rn, rm, s=1)
 def arm_mov_imm(rd, imm8): return 0xE3A00000 | (rd << 12) | imm8
 def arm_mla(rd, rm, rs, rn): return 0xE0200090 | (rd << 16) | (rn << 12) | (rs << 8) | rm      # rd = rm * rs + rn
+def arm_mul(rd, rm, rs): return 0xE0000090 | (rd << 16) | (rs << 8) | rm                      # rd = rm * rs
 def arm_umull(lo, hi, rm, rs): return 0xE0800090 | (hi << 16) | (lo << 12) | (rs << 8) | rm
 def arm_ldr(rd, rn, imm=0): return 0xE5900000 | (rn << 16) | (rd << 12) | imm
 def arm_str(rd, rn, imm=0): return 0xE5800000 | (rn << 16) | (rd << 12) | imm
@@ -716,8 +771,28 @@ class _ArmBlock:
             self.t.emit_word(word)
 
 
+def _emit_nature_loop(a: "_ArmBlock") -> None:
+    """CreateMonWithNature's personality loop: two LCRandom rolls (low half first) until pid % 25 is
+    the nature. In: r4 nature, r6 RNG state, r7/r8 the LCG. Out: r0 pid, r6 the state after it.
+    9 instructions a roll (a divisibility test, not a remainder); r1-r3 and r12 are used."""
+    a.ldr_literal(12, INV25)
+    a.ldr_literal(3, NATURE_BOUND)
+    a.op(0xE3540014)                         # cmp r4,#20
+    a.op(0x82433001)                         # subhi r3,r3,#1
+    a.here("loop")
+    a.op(arm_mla(6, 6, 7, 8))                # state = state * mul + add
+    a.op(arm_mov(0, 6, LSR, 16))             # low half
+    a.op(arm_mla(6, 6, 7, 8))
+    a.op(arm_mov(1, 6, LSR, 16))             # high half
+    a.op(arm_orr(0, 0, 1, LSL, 16))          # pid
+    a.op(arm_sub(1, 0, 4))
+    a.op(arm_mul(1, 1, 12))                  # (pid - nature) * INV25
+    a.op(arm_cmp(1, 3))
+    a.b(0x8, "loop")                         # bhi: pid % 25 isn't the nature yet
+
+
 def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RNG_STATE,
-                    with_ivs: bool = False, mt: tuple[int, int, int] | None = None) -> None:
+                    with_ivs: bool = False, mt: tuple[int, int, int] | None = None, div: int | None = None) -> None:
     """Stand-ins for the dry runs' two hot spots; same results, verified on the harness.
 
     fast_nature: GetNatureFromPersonality(pid) = pid % 25.
@@ -743,20 +818,7 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_ldr(6, 5))                      # r6 = RNG state
     a.ldr_literal(7, LCG_MUL)
     a.ldr_literal(8, LCG_ADD)
-    a.ldr_literal(12, NATURE_MAGIC)
-    a.here("loop")
-    a.op(arm_mla(6, 6, 7, 8))                # state = state * mul + add
-    a.op(arm_mov(0, 6, LSR, 16))             # low half
-    a.op(arm_mla(6, 6, 7, 8))
-    a.op(arm_mov(1, 6, LSR, 16))             # high half
-    a.op(arm_orr(0, 0, 1, LSL, 16))          # pid
-    a.op(arm_umull(1, 2, 0, 12))
-    a.op(arm_mov(2, 2, LSR, NATURE_SHIFT))
-    a.op(arm_add(1, 2, 2, LSL, 1))
-    a.op(arm_add(1, 2, 1, LSL, 3))
-    a.op(arm_sub(1, 0, 1))                   # pid % 25
-    a.op(arm_cmp(1, 4))
-    a.b(0x1, "loop")                         # bne loop
+    _emit_nature_loop(a)
     a.op(arm_str(6, 5))                      # the RNG where the loop left it
     a.ldr_literal(1, vars_address)
     a.op(arm_str(0, 1, 4))                   # record the personality
@@ -767,6 +829,8 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.finish()
     if mt is not None:
         _emit_fast_mt(t, vars_address, *mt)
+    if div is not None:
+        _emit_fast_div(t, div)
     if not with_ivs:
         return
 
@@ -779,20 +843,7 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_ldr(6, 5))
     a.ldr_literal(7, LCG_MUL)
     a.ldr_literal(8, LCG_ADD)
-    a.ldr_literal(12, NATURE_MAGIC)
-    a.here("loop")
-    a.op(arm_mla(6, 6, 7, 8))
-    a.op(arm_mov(0, 6, LSR, 16))
-    a.op(arm_mla(6, 6, 7, 8))
-    a.op(arm_mov(1, 6, LSR, 16))
-    a.op(arm_orr(0, 0, 1, LSL, 16))
-    a.op(arm_umull(1, 2, 0, 12))
-    a.op(arm_mov(2, 2, LSR, NATURE_SHIFT))
-    a.op(arm_add(1, 2, 2, LSL, 1))
-    a.op(arm_add(1, 2, 1, LSL, 3))
-    a.op(arm_sub(1, 0, 1))
-    a.op(arm_cmp(1, 4))
-    a.b(0x1, "loop")
+    _emit_nature_loop(a)
     a.op(arm_mla(6, 6, 7, 8))                # IVs: HP, Attack, Defense
     a.op(arm_mov(1, 6, LSR, 16))
     a.op(arm_mla(6, 6, 7, 8))                # IVs: Speed, Sp. Attack, Sp. Defense
@@ -805,6 +856,35 @@ def _emit_fast_math(t: ThumbPatchBuilder, vars_address: int, rng_state: int = RN
     a.op(arm_mov_imm(3, 1))
     a.op(arm_str(3, 2))                      # reached
     a.op(arm_pop(0x41F0))
+    a.op(ARM_BX_LR)
+    a.finish()
+
+
+def _emit_fast_div(t: ThumbPatchBuilder, game_div: int) -> None:
+    """fast_div: the library's signed division (quotient r0, remainder r1) for the dry runs' hot
+    divisors, LCRandom() % 25 (natures) and % 10 (the Safari Zone's rolls), by multiplying with the
+    exact reciprocal; a negative dividend or any other divisor goes to the game's own routine."""
+    a = _ArmBlock(t, "fast_div")
+    a.op(0xE3500000)                         # cmp r0,#0
+    a.b(0xB, "div_game")                     # blt: the game's own
+    a.op(0xE3510019)                         # cmp r1,#25
+    a.b(0x0, "div_25")
+    a.op(0xE351000A)                         # cmp r1,#10
+    a.b(0x0, "div_10")
+    a.here("div_game")
+    a.ldr_literal(12, game_div)
+    a.op(0xE12FFF1C)                         # bx r12 (it returns to our caller)
+    a.here("div_25")
+    a.ldr_literal(12, NATURE_MAGIC)          # floor(x / 25) == (x * 0x51EB851F) >> 35
+    a.b(0xE, "div_mul")
+    a.here("div_10")
+    a.ldr_literal(12, 0xCCCCCCCD)            # floor(x / 10) == (x * 0xCCCCCCCD) >> 35
+    a.here("div_mul")
+    a.op(arm_umull(2, 3, 0, 12))
+    a.op(arm_mov(3, 3, LSR, 3))              # quotient
+    a.op(arm_mul(2, 3, 1))
+    a.op(arm_sub(1, 0, 2))                   # remainder
+    a.op(arm_mov(0, 3))
     a.op(ARM_BX_LR)
     a.finish()
 
@@ -1431,7 +1511,8 @@ def build_wild_hook(arm9: bytes, overlays: dict[int, bytes], odds: int, game: Ga
         t.label("mt" + label)
         t.emit_word(value)
     _emit_fast_math(t, layout.vars, A(RNG_STATE), with_ivs="fast_create_with_nature_ivs" in used,
-                    mt=(A(MT_STATE), game.mt_index, A(MT_RANDOM)) if "stub_mt_counted" in used else None)
+                    mt=(A(MT_STATE), game.mt_index, A(MT_RANDOM)) if "stub_mt_counted" in used else None,
+                    div=HGSS_DIV if "fast_div" in used else None)
     code = t.build(BLOCK_START)
     if len(code) > code_size(game):
         raise ValueError("hook code overlaps the copied functions")
@@ -1486,7 +1567,7 @@ def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | 
         raise ValueError(f"unknown categories: {', '.join(sorted(unknown))}")
     if not categories:
         raise ValueError("choose at least one kind of Pokemon")
-    game = GAMES.get(hashlib.sha1(clean).hexdigest())
+    game = game_for(clean)
     if game is None:
         raise ValueError("this dump is not one KiraPatch DS has been checked against")
     game_categories = game.categories or CATEGORIES        # a category the game doesn't have is skipped

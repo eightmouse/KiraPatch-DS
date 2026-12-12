@@ -194,16 +194,16 @@ SYMBOLS = {'diamond': DIAMOND_EU_REV5, 'pearl': PEARL_EU_REV5, 'platinum': _plat
            'heartgold': HEARTGOLD_EU, 'soulsilver': SOULSILVER_EU}
 
 
-def _us_releases() -> dict[str, GameSymbols]:
-    """The US dumps: the EU symbols under their own checksums (their code is byte for byte the EU code)."""
+def _twin_releases() -> dict[str, GameSymbols]:
+    """Twins (the US dumps, and any added with tools/add_dump.py): their base's symbols under their own checksums."""
     import sys as _sys
     _sys.path.insert(0, str(ROOT / 'src'))
     from kirapatch_ds import diamond_wild as dw
-    return {g.key: dataclasses.replace(SYMBOLS[g.key.removesuffix('-us')], name=g.name, sha1=g.sha1)
-            for g in dw.GAMES.values() if g.key.endswith('-us')}
+    return {g.key: dataclasses.replace(SYMBOLS[g.base], name=g.name, sha1=g.sha1)
+            for g in dw.GAMES.values() if g.base}
 
 
-SYMBOLS.update(_us_releases())
+SYMBOLS.update(_twin_releases())
 
 
 def find_rom(symbols: GameSymbols = DIAMOND_EU_REV5) -> Path:

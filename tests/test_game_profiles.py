@@ -73,3 +73,32 @@ class CategoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_program_fingerprints_name_supported_profiles() -> None:
+    for fingerprint, key in dw.PROGRAMS.items():
+        assert len(fingerprint) == 40 and key in dw.GAMES_BY_KEY
+
+
+def test_twins_point_at_their_base() -> None:
+    for game in dw.GAMES.values():
+        if game.key.endswith("-us"):
+            assert game.base == game.key.removesuffix("-us")
+            assert dw.GAMES_BY_KEY[game.base].base == ""
+
+
+def test_game_for_finds_a_twin_by_its_program(monkeypatch) -> None:
+    rom = bytearray(0x200)
+    rom[0x0C:0x10] = b"CPUF"
+    rom[0x1E] = 1
+    monkeypatch.setattr(dw, "program_fingerprint", lambda data: "66e564159dce8f390f50ba6d94b69b9edcef36c2")
+    game = dw.game_for(bytes(rom))
+    assert game is not None and game.base == "platinum" and game.sha1 not in dw.GAMES
+    assert game.name == "Pokemon - Platinum Version (French, version 1)"
+    assert game.addresses == dw.PLATINUM_EU.addresses
+    monkeypatch.setattr(dw, "program_fingerprint", lambda data: "0" * 40)
+    assert dw.game_for(bytes(rom)) is None
+
+
+def test_game_for_rejects_junk() -> None:
+    assert dw.game_for(b"not a rom") is None

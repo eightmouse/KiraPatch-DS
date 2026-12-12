@@ -6,7 +6,8 @@ shiny burst), clicks 32, then presses Create and watches the patch finish. For e
 Chrome loads the page, replays all of that up to the frame's moment and pins every animation to its
 exact time, so the GIF is smooth and the same on every run.
 
-    python tools/brand/capture_gif.py            # writes assets/app-light.gif and assets/app-dark.gif
+    python tools/brand/capture_gif.py                  # writes assets/app-light.gif and assets/app-dark.gif
+    python tools/brand/capture_gif.py --encode-only    # again from the frames in .work/gif_frames
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +33,7 @@ FRAME_MS = 40                     # 25 frames a second
 LENGTH_MS = 12400
 SIZE = (1280, 720)
 OUT_SIZE = SIZE                   # full size: smaller frames blur the sparkles into blocks
+INTRO_MS = 900                    # the cards fading in
 SPARKLE_MS = [(2800, 4900), (9800, 11000)]   # the shiny burst and the done sparkles: weighted in the palette
 
 # A person at the mouse: where the cursor goes and what it does. The page replays this up to #t=<ms>
@@ -200,8 +203,65 @@ def frame(browser: Path, page: Path, theme: str, t: int, out: Path, profile: Pat
     return out
 
 
+FRAMES = ROOT / ".work" / "gif_frames"     # kept, so the GIFs can be encoded again without rendering
+
+
+def palette_for(images: list[Image.Image], exact: int = 24, details: tuple = ()) -> list[tuple[int, int, int]]:
+    """256 colours: the first image's most common colours exactly (backgrounds, cards and bars, so flat
+    areas never shift between frames or palettes), the most common colours of each `details` image
+    (small colourful things), then the best fit for the rest."""
+    colours = [c for _, c in sorted(images[0].getcolors(1 << 24), reverse=True)[:exact]]
+    for detail in details:
+        vivid = [(n, c) for n, c in detail.getcolors(1 << 24) if max(c) - min(c) > 24]   # the colourful shades
+        for _, c in sorted(vivid, reverse=True)[:48]:
+            if c not in colours:
+                colours.append(c)
+    montage = Image.new("RGB", (images[0].width, images[0].height * len(images)))
+    for k, image in enumerate(images):
+        montage.paste(image, (0, image.height * k))
+    rest = montage.quantize(colors=256 - len(colours), method=Image.Quantize.MEDIANCUT).getpalette()
+    colours += [tuple(rest[i:i + 3]) for i in range(0, 3 * (256 - len(colours)), 3)]
+    return colours
+
+
+def to_palette(image: Image.Image, colours: list[tuple[int, int, int]]) -> Image.Image:
+    """Each pixel to its nearest palette colour, exactly (Pillow's own mapping rounds colours to
+    5 bits a channel first, so even exact colours came out a shade off)."""
+    pixels = np.asarray(image, dtype=np.int32)
+    packed = (pixels[..., 0] << 16) | (pixels[..., 1] << 8) | pixels[..., 2]
+    unique, inverse = np.unique(packed, return_inverse=True)
+    rgb = np.stack([(unique >> 16) & 255, (unique >> 8) & 255, unique & 255], axis=1)
+    table = np.array(colours, dtype=np.int32)
+    nearest = np.empty(len(unique), dtype=np.uint8)
+    for start in range(0, len(unique), 4096):               # in slices: colours x 256 distances
+        chunk = rgb[start:start + 4096, None, :] - table[None, :, :]
+        nearest[start:start + 4096] = np.argmin((chunk * chunk).sum(axis=2), axis=1)
+    out = Image.frombytes("P", image.size, nearest[inverse].tobytes())
+    out.putpalette([v for c in colours for v in c])
+    return out
+
+
+def encode(theme: str, times: list[int], frames: list[Image.Image]) -> Path:
+    out = ROOT / "assets" / f"app-{theme}.gif"
+    # One shared palette, from frames across the whole clip (burst, patching, done), keeps the colours
+    # steady and the file small: unchanged pixels carry over between frames. The opening fade needs
+    # shades a shared palette can't hold, so those frames get their own; every palette starts with the
+    # settled frame's exact colours, so nothing jumps where one palette hands over to the next.
+    settled = frames[next(k for k, t in enumerate(times) if t >= INTRO_MS)]
+    burst = [k for k, t in enumerate(times) if any(a <= t <= b for a, b in SPARKLE_MS)]
+    picks = [settled] + [frames[len(frames) * k // 12] for k in range(12)] + [frames[k] for k in burst[::4]]
+    details = tuple(settled.crop(box) for box in ((44, 392, 76, 568), (43, 114, 107, 178)))   # Poke Balls, game tile
+    shared = palette_for(picks, details=details)
+    gif = [to_palette(f, palette_for([settled, f]) if t < INTRO_MS else shared) for t, f in zip(times, frames)]
+    durations = [FRAME_MS] * (len(gif) - 1) + [1800]
+    gif[0].save(out, save_all=True, append_images=gif[1:], duration=durations, loop=0, optimize=True, disposal=1)
+    return out
+
+
 def main() -> None:
-    browser = chrome()
+    encode_only = "--encode-only" in sys.argv
+    times = list(range(0, LENGTH_MS, FRAME_MS))
+    FRAMES.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="kp_gif_"))
     try:
         shutil.copy(UI / "logo.png", work / "logo.png")
@@ -210,28 +270,17 @@ def main() -> None:
         html = html.replace("</body>", hover_states(css) + CAPTURE_JS + "</body>")
         page = work / "index.html"
         page.write_text(html, encoding="utf-8")
-        times = list(range(0, LENGTH_MS, FRAME_MS))
+        browser = None if encode_only else chrome()
         for theme in ("light", "dark"):
-            jobs = []
-            with ThreadPoolExecutor(max_workers=6) as pool:
-                for k, t in enumerate(times):
-                    profile = work / f"profile{k % 6}_{t}"
-                    jobs.append(pool.submit(frame, browser, page, theme, t, work / f"{theme}_{k:04d}.png", profile))
-                paths = [job.result() for job in jobs]
-            frames = [Image.open(p).convert("RGB") for p in paths]
-            out = ROOT / "assets" / f"app-{theme}.gif"
-            # One shared palette, from frames across the whole clip (burst, patching, done), keeps the
-            # colours steady and the file small: unchanged pixels carry over between frames.
-            burst = [k for k, t in enumerate(times) if any(a <= t <= b for a, b in SPARKLE_MS)]
-            picks = [frames[len(frames) * k // 12] for k in range(12)] + [frames[k] for k in burst[::4]]
-            montage = Image.new("RGB", (OUT_SIZE[0], OUT_SIZE[1] * len(picks)))
-            for k, pick in enumerate(picks):
-                montage.paste(pick, (0, OUT_SIZE[1] * k))
-            palette = montage.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
-            gif = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
-            durations = [FRAME_MS] * (len(gif) - 1) + [1800]
-            gif[0].save(out, save_all=True, append_images=gif[1:], duration=durations, loop=0, optimize=True, disposal=1)
-            print(f"{out.relative_to(ROOT)}: {len(gif)} frames, {out.stat().st_size / 1024:.0f} KB")
+            paths = [FRAMES / f"{theme}_{k:04d}.png" for k in range(len(times))]
+            if not encode_only:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    jobs = [pool.submit(frame, browser, page, theme, t, path, work / f"profile{k % 6}_{t}")
+                            for k, (t, path) in enumerate(zip(times, paths))]
+                    for job in jobs:
+                        job.result()
+            out = encode(theme, times, [Image.open(p).convert("RGB") for p in paths])
+            print(f"{out.relative_to(ROOT)}: {len(times)} frames, {out.stat().st_size / 1024:.0f} KB")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

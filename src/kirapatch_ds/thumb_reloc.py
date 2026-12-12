@@ -68,7 +68,8 @@ def relocate_thumb(code: bytes, old_base: int, new_base: int,
                    redirect: dict[int, int] | None = None) -> tuple[bytes, list[tuple[int, str, int]]]:
     """Return the function's bytes for `new_base`, and its calls as (offset, kind, final target).
 
-    `redirect` maps an original call target to a replacement (Thumb code).
+    `redirect` maps an original call target to a replacement (Thumb code); a redirected blx
+    (a call into ARM code) becomes a bl to the Thumb replacement.
     """
     if (old_base - new_base) % 4:
         raise RelocationError("the copy must keep the original's position modulo 4")
@@ -88,10 +89,8 @@ def relocate_thumb(code: bytes, old_base: int, new_base: int,
             if decoded is None:
                 raise RelocationError(f"unpaired call prefix at 0x{address:08X}")
             kind, target = decoded
-            if target in redirect:
-                if kind != "bl":
-                    raise RelocationError(f"only bl calls can be redirected (0x{address:08X})")
-                target = redirect[target]
+            if target in redirect:                    # replacements are Thumb code: a blx becomes a bl
+                kind, target = "bl", redirect[target]
             out[off:off + 4] = encode_call(kind, new_base + off, target)
             calls.append((off, kind, target))
             off += 4

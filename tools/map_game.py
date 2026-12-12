@@ -158,8 +158,9 @@ def needed() -> dict[str, int]:
     return out
 
 
-def build(target: str, strict: bool = True) -> dict[int, int]:
-    d, t = modules(RomImage(DIAMOND.read_bytes())), modules(RomImage(TARGETS[target].read_bytes()))
+def build(target: str, strict: bool = True, rom: Path | None = None) -> dict[int, int]:
+    """Diamond address -> the target's. `rom` maps any dump (tools/add_dump.py), with no anchors."""
+    d, t = modules(RomImage(DIAMOND.read_bytes())), modules(RomImage((rom or TARGETS[target]).read_bytes()))
     amap: dict[int, int] = {}
     why: dict[int, str] = {}
     conflicts = []
@@ -171,7 +172,7 @@ def build(target: str, strict: bool = True) -> dict[int, int]:
         if a not in amap:
             amap[a], why[a] = b, reason
 
-    for a, (b, reason) in ANCHORS[target].items():
+    for a, (b, reason) in ANCHORS.get(target, {}).items():
         add(a, b, "anchor: " + reason)
     work = [(name, start, end, True) for name, (start, end) in FUNCTIONS.items()]
     work += [(name, start, start + PREFIX_BYTES, False) for name, start in PREFIXES.items()]

@@ -28,6 +28,7 @@ from .banner import icon_png
 
 APP_NAME = "KiraPatch DS"
 ISSUES_URL = "https://github.com/eightmouse/KiraPatch-DS/issues/new"
+LATEST_RELEASE_API = "https://api.github.com/repos/eightmouse/KiraPatch-DS/releases/latest"
 WINDOW_BG = {"light": "#FFFFFF", "dark": "#141417"}
 ODDS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)   # 8192 is the game's own
 MAX_ROM_BYTES = 256 * 1024 * 1024
@@ -136,19 +137,28 @@ def inspect_rom(path: Path) -> dict:
     sha1 = hashlib.sha1(data).hexdigest()
     item["sha1"] = f"{sha1[:12]}…{sha1[-8:]}"
     series = SERIES.get(code[:3])
-    game = dw.GAMES.get(sha1)
+    game = dw.game_for(data, sha1)
     if game is not None:
         name, letter, colors = series
         details = [part.strip(" )") for part in game.name.split("(")[1:]]      # "Europe", "Rev 5"
+        if game.sha1 not in dw.GAMES:                                            # found by its program
+            details.append("same program as a checked dump")
         cover, note = coverage(game)
         item.update(supported=True, title=f"Pokemon - {name}", letter=letter, colors=colors, game=game.key,
                     detail=" · ".join(details + [code]), coverage=cover, note=note)
         return item
     if series is not None:
         name, letter, colors = series
-        item.update(title=f"Pokemon - {name}", letter=letter, colors=colors, detail=f"{code} · revision {revision}")
-        item["message"] = (f"This {name} dump hasn't been checked against its own code yet, so KiraPatch DS "
-                           "won't patch it. Only the exact dumps listed under Supported games are patched.")
+        language = dw.LANGUAGES.get(code[3:], "")
+        item.update(title=f"Pokemon - {name}", letter=letter, colors=colors,
+                    detail=" · ".join(filter(None, (language, f"version {revision}", code))))
+        item["message"] = (f"This {name} dump hasn't been checked against its own code yet, so it won't be patched. "
+                           "Ask for support to get it checked and added.")
+        try:
+            program = dw.program_fingerprint(data)
+        except (ValueError, IndexError):
+            program = "unreadable"
+        item["support"] = {"game": name, "code": code, "version": revision, "sha1": sha1, "program": program}
     else:
         item["message"] = "This isn't one of the Pokemon DS games KiraPatch DS knows."
     return item
@@ -177,6 +187,61 @@ def bug_report_body(context: dict) -> str:
         "(Saves or screenshots help a lot: drag them into this box.)\n\n"
         "---\n" + details + "\n"
     )
+
+
+def support_request(support: dict) -> dict:
+    """The issue for an unsupported dump: title, body and label."""
+    def text(key: str) -> str:
+        value = support.get(key)
+        return " ".join(str("" if value is None else value).split())[:64]
+
+    title = f"Support: Pokemon {text('game')} ({text('code')}, version {text('version')})"
+    body = (
+        "I have this dump and KiraPatch DS doesn't support it yet.\n\n"
+        f"- Game: Pokemon {text('game')}\n"
+        f"- Game code: {text('code')}\n"
+        f"- Version: {text('version')}\n"
+        f"- SHA-1: {text('sha1')}\n"
+        f"- Program fingerprint: {text('program')}\n"
+        f"- KiraPatch DS {__version__}\n\n"
+        "**Where it's from (optional):** the release (cartridge, region, language), or its No-Intro name.\n\n"
+        "(No ROMs here, please: the checksums are all that's needed. To add it yourself, see CONTRIBUTING.md.)\n"
+    )
+    return {"title": title, "body": body, "labels": "dump support"}
+
+
+def version_tuple(text: str) -> tuple[int, ...]:
+    """'v1.10.2' -> (1, 10, 2); anything unreadable -> ()."""
+    parts = text.strip().lstrip("vV").split(".")
+    try:
+        return tuple(int(part) for part in parts)
+    except ValueError:
+        return ()
+
+
+def newer_release(release: dict, current: str = __version__) -> dict | None:
+    """{version, url} when the GitHub release is newer than this app, else None."""
+    tag = str(release.get("tag_name") or "")
+    if release.get("draft") or release.get("prerelease") or not version_tuple(tag):
+        return None
+    if version_tuple(tag) <= version_tuple(current):
+        return None
+    url = str(release.get("html_url") or "")
+    if not url.startswith("https://github.com/eightmouse/KiraPatch-DS/"):
+        url = "https://github.com/eightmouse/KiraPatch-DS/releases/latest"
+    return {"version": tag.lstrip("vV"), "url": url}
+
+
+def fetch_latest_release(timeout: float = 4.0) -> dict | None:
+    """The latest release from GitHub's API (a plain request: no account, nothing about the user)."""
+    import urllib.request
+    request = urllib.request.Request(LATEST_RELEASE_API, headers={
+        "Accept": "application/vnd.github+json", "User-Agent": "KiraPatch-DS-update-check"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read(200_000).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 class Api:
@@ -253,7 +318,7 @@ class Api:
                 raise ValueError("choose a different file name: the original ROM is never overwritten")
             self._progress(0)
             clean = rom.read_bytes()
-            if hashlib.sha1(clean).hexdigest() not in dw.GAMES:
+            if dw.game_for(clean) is None:
                 raise ValueError("this dump isn't one KiraPatch DS has been checked against")
             self._progress(1)
             patched, _ = dw.patch_wild(clean, odds, categories)
@@ -282,6 +347,21 @@ class Api:
         the person sees the text, edits it and submits it themselves."""
         webbrowser.open(ISSUES_URL + "?" + urlencode(
             {"title": "Bug: ", "body": bug_report_body(context), "labels": "bug"}))
+
+    def request_support(self, support: dict) -> None:
+        """Open a pre-filled 'support this dump' issue: what the app read from the dump, no file names."""
+        webbrowser.open(ISSUES_URL + "?" + urlencode(support_request(support)))
+
+    def check_update(self) -> dict | None:
+        """A newer release, if there is one; set "check_updates": false in settings.json to never ask."""
+        if self._settings.get("check_updates", True) is False:
+            return None
+        release = fetch_latest_release()
+        return newer_release(release) if release else None
+
+    def open_release(self, url: str) -> None:
+        if url.startswith("https://github.com/eightmouse/KiraPatch-DS/"):
+            webbrowser.open(url)
 
     def open_help(self) -> None:
         webbrowser.open("https://github.com/eightmouse/KiraPatch-DS/blob/main/docs/GUIDE.md")

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -277,7 +276,7 @@ def _handle_patch(args: argparse.Namespace) -> int:
         print(f"Patch refused: {output} exists (use --overwrite-output).")
         return 2
     clean = args.rom.read_bytes()
-    game = dw.GAMES.get(hashlib.sha1(clean).hexdigest())
+    game = dw.game_for(clean)
     if game is None:
         print("Patch refused: this dump isn't one KiraPatch DS has been checked against "
               "(see docs/ROM_REVISIONS.md).")

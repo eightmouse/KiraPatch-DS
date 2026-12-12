@@ -17,7 +17,8 @@ KiraPatch DS makes shiny Pokemon more common in the Gen 4 games, without making 
 Drag your `.nds` file onto the window, or click the Game card to choose it. The app reads the file and tells you what it is:
 
 - **Verified dump:** an exact copy KiraPatch DS has been checked against. You're ready.
-- **Not supported:** either a game KiraPatch DS doesn't know, or a different copy of a known game (another revision or language). It won't patch those, because every supported copy is checked against its own code first.
+- **Same program as a checked dump:** a different copy (another revision or language) whose program is byte for byte one of the checked copies'; only data such as text or maps differs. It's patched the same way.
+- **Not supported:** either a game KiraPatch DS doesn't know, or a copy of a known game with different code. It won't patch those, because every supported copy is checked against its own code first. Press **Ask for support** to request it (see the questions below).
 
 Supported copies:
 
@@ -33,13 +34,13 @@ Copies are recognised by their checksum, never by their file name, so you can na
 
 ## 3. Choose the odds
 
-Drag the slider. The normal game is 1 in 8192, shown at the far end for comparison. You can choose anything from 1 in 4096 up to **Always** (1 in 1).
+Drag the slider, click a number under it, or use the arrow keys. The normal game is 1 in 8192, shown at the far end for comparison. You can choose anything from 1 in 4096 up to **Always** (1 in 1).
 
 - **1 in 512 to 1 in 64:** shinies feel special but turn up regularly.
 - **1 in 16 and above:** shinies everywhere.
 - **Always:** practically every Pokemon is shiny.
 
-Before a Pokemon appears, the patch tries ahead to find one the game would make shiny. At very high odds that's a lot of work. Most encounters stay instant, but in the Safari Zone and the Bug-Catching Contest (where the game makes up to four Pokemon per encounter) you may notice a short pause at 1 in 2 and Always.
+Before a Pokemon appears, the patch tries ahead to find one the game would make shiny. At very high odds that's a lot of work. Most encounters stay instant, but in the Safari Zone and the Bug-Catching Contest (where the game makes up to four Pokemon per encounter) you may notice a short pause at 1 in 2 and Always. Since 1.1 it's about a fifth shorter.
 
 ## 4. Choose what gets the odds
 
@@ -72,6 +73,8 @@ Press **Create patched ROM**. The copy is saved next to your file, for example `
 
 **Does it work on a real DS?** It's been tested in the melonDS emulator. A real console or flashcart hasn't been tested yet.
 
-**It says my game isn't supported.** You may have a different revision or language. Only the exact copies listed above are patched, because each one is checked against its own code. If you have another one, open an issue with the checksum the app shows.
+**It says my game isn't supported.** You may have a different revision or language with different code. Press **Ask for support**: it opens a request on GitHub with the game code, version and checksums the app read (never your file names), so someone with that copy can check it and add it. If you'd like to add it yourself, [CONTRIBUTING.md](../CONTRIBUTING.md) walks through it.
+
+**How do I know about new versions?** When the app starts, it asks GitHub for the latest release. If there's a newer one, the version label in the top left says so; click it to open the release page. The check sends nothing about you or your games. To turn it off, add `"check_updates": false` to `%APPDATA%\KiraPatch DS\settings.json`.
 
 **Something went wrong?** Press **Report a bug** at the bottom right of the app. It opens a bug report on GitHub with the app version, your game and your settings already filled in (never your file names or folders). Describe what happened and send it; saves and screenshots help a lot.
