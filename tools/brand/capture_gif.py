@@ -1,15 +1,16 @@
 """Records the README GIFs of the app (light and dark) from its own page, frame by frame.
 
-The page runs as its browser mockup (demo data, no ROM, no game art). A small timeline replays
-what a person does: the cards come in, the odds slide down to Always (the shiny burst), back up
-to 1 in 32, then a patch runs to the done sparkles. For each frame, headless Chrome loads the page,
-replays the timeline up to that moment and pins every animation to its exact time, so the GIF is
-smooth and the same on every run.
+The page runs as its browser mockup (demo data, no ROM, no game art). A scripted person uses it:
+a mouse cursor glides over the app (hover states follow it), drags the odds down to Always (the
+shiny burst), clicks 32, then presses Create and watches the patch finish. For each frame, headless
+Chrome loads the page, replays all of that up to the frame's moment and pins every animation to its
+exact time, so the GIF is smooth and the same on every run.
 
     python tools/brand/capture_gif.py            # writes assets/app-light.gif and assets/app-dark.gif
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -26,43 +27,136 @@ from kirapatch_ds import __version__  # noqa: E402
 UI = ROOT / "src" / "kirapatch_ds" / "ui"
 CHROME = [Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
           Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")]
-FRAME_MS = 80                     # 12.5 frames a second
-LENGTH_MS = 9200
+FRAME_MS = 50                     # 20 frames a second
+LENGTH_MS = 11200
 SIZE = (1280, 720)
 OUT_SIZE = SIZE                   # full size: smaller frames blur the sparkles into blocks
+SPARKLE_MS = [(2300, 4300), (8600, 9800)]   # the shiny burst and the done sparkles: weighted in the palette
 
-# Replays the timeline up to #t=<ms>, then pins every animation to that moment.
+# A person at the mouse: where the cursor goes and what it does. The page replays this up to #t=<ms>
+# in small steps (hover and press states follow the cursor), then pins every animation to that moment.
 CAPTURE_JS = r"""
+<style id="cursorStyle">
+html, body { width: 1280px !important; height: 720px !important; overflow: hidden !important; }
+#fakeCursor { position: fixed; left: 0; top: 0; width: 24px; height: 24px; z-index: 99999; pointer-events: none;
+  filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.35)); }
+#fakeCursor svg { position: absolute; left: 0; top: 0; overflow: visible; }
+</style>
 <script>
 (() => {
   const params = new URLSearchParams(location.hash.slice(1));
   const T = +params.get('t'), THEME = params.get('theme');
   const step = ms => new Promise(r => setTimeout(r, ms));
-  window.tween = to => { shown = to; $('readout').innerHTML = readoutHTML(to); };   // no rAF counting
-  const slide = i => () => { slider.value = i; showOdds(false); $('readout').classList.remove('pop'); };
-  const EVENTS = [
-    [0, () => {}],
-    [1200, slide(5)], [1320, slide(4)], [1440, slide(3)], [1560, slide(2)], [1680, slide(1)], [1800, slide(0)],
-    [4300, slide(1)], [4420, slide(2)], [4540, slide(3)], [4660, slide(4)], [4780, slide(5)],
-    [5500, () => { setBar('patching'); progress(0); }],
-    [6000, () => progress(1)], [6500, () => progress(2)], [7000, () => progress(3)],
-    [7250, () => { $('doneName').textContent = demoOutput(); setBar('done'); }],
-  ];
+  const ARROW = '<svg width="24" height="24"><path d="M1 1v17l4.6-4.4 2.9 6.8 2.8-1.2-2.9-6.6H15z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+  const HAND = '<svg width="24" height="24" style="left:-7px"><path d="M7.5 1.6c.9 0 1.6.7 1.6 1.6v6.6c.2-.7.8-1.1 1.5-1.1.9 0 1.6.7 1.6 1.5.3-.5.8-.8 1.4-.8.9 0 1.6.7 1.6 1.6.3-.4.8-.6 1.3-.6.9 0 1.6.7 1.6 1.6v4.7c0 3-2.4 5.3-5.3 5.3h-2.1c-1.7 0-3.2-.8-4.2-2.2L3 14.9c-.5-.8-.3-1.8.4-2.3.7-.5 1.7-.3 2.2.4l.3.4V3.2c0-.9.7-1.6 1.6-1.6z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+
+  // ------------------------------------------------------------ the person
+  const smooth = k => { const a = 1 - Math.pow(1 - k, 3), b = k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; return .55 * a + .45 * b; };
+  function path(moves, t) {                      // moves: [t0, t1, x0, y0, x1, y1, arc]
+    let x = moves[0][2], y = moves[0][3];
+    for (const [t0, t1, x0, y0, x1, y1, arc] of moves) {
+      if (t < t0) break;
+      const k = Math.min(1, (t - t0) / (t1 - t0)), e = smooth(k);
+      const dx = x1 - x0, dy = y1 - y0, bend = Math.sin(Math.PI * e) * arc;   // a hand moves in a slight curve
+      const len = Math.hypot(dx, dy) || 1;
+      x = x0 + dx * e - dy / len * bend; y = y0 + dy * e + dx / len * bend;
+    }
+    return [x, y];
+  }
+
   async function run() {
     while (!ready) await step(20);
+    removeEventListener('resize', fitToWindow);               // laid out at exactly 1280x720, whatever the viewport
+    document.documentElement.style.zoom = 1;
     document.body.classList.remove('browser');
     applyTheme(THEME);
     $('version').textContent = 'v' + params.get('version');
     const born = new Map();
-    document.getAnimations().forEach(a => { if (a instanceof CSSTransition) born.set(a, -60000); });  // the theme switch: already done
+    document.getAnimations().forEach(a => { if (a instanceof CSSTransition) born.set(a, -60000); });  // the theme switch: done
     showRom(null); showRom(DEMO.diamond);                     // the cards come in from here
-    for (const [at, act] of EVENTS) {
-      if (at > T) break;
-      act();
-      document.getAnimations().forEach(a => { if (!born.has(a)) born.set(a, at); });
+    document.getAnimations().forEach(a => born.has(a) || born.set(a, 0));
+
+    // Where things are, as laid out (the entrance animations only shift them a few pixels).
+    const box = el => el.getBoundingClientRect();
+    const sr = box(slider), stepX = (sr.width - 20) / (ODDS.length - 1);
+    const thumb = i => [sr.left + 10 + stepX * i, sr.top + sr.height / 2];
+    const tick = i => { const r = box($('ticks').children[i]); return [r.left + r.width / 2, r.top + r.height / 2 + 1]; };
+    const go = box($('go')), goAt = [go.left + go.width * .42, go.top + go.height * .55];
+    const [t64x, t64y] = thumb(6), [t1x] = thumb(0), [k32x, k32y] = tick(5);
+    const moves = [
+      [0, 650, 900, 250, 900, 250, 0],
+      [650, 1450, 900, 250, t64x + 3, t64y + 2, -26],                  // to the slider handle
+      [1450, 1650, t64x + 3, t64y + 2, t64x + 1, t64y + 1, 0],         // settles on it
+      [1800, 2700, t64x + 1, t64y + 1, t1x - 16, t64y + 4, 6],         // drags to Always, a little past the end
+      [2700, 2800, t1x - 16, t64y + 4, t1x - 12, t64y + 3, 0],
+      [3000, 3900, t1x - 12, t64y + 3, 640, 150, -30],                 // drifts away to watch
+      [4500, 5250, 640, 150, k32x + 2, k32y + 1, 22],                  // to "32" under the slider
+      [5550, 6500, k32x + 2, k32y + 1, goAt[0], goAt[1], -40],         // across the switches to Create
+      [6500, 6700, goAt[0], goAt[1], goAt[0] + 3, goAt[1] - 1, 0],
+      [7250, 8400, goAt[0] + 3, goAt[1] - 1, goAt[0] - 160, goAt[1] + 6, 12],
+      [9300, 10200, goAt[0] - 160, goAt[1] + 6, goAt[0] - 60, goAt[1] - 2, -8],
+    ];
+    const DRAG = [1800, 2750];
+
+    // What's under the cursor, on the 1280x720 page (elementFromPoint stops at the headless window's edge).
+    function hit(x, y) {
+      let found = null;
+      for (const el of document.querySelectorAll('.app *')) {   // in document order: the last match is the deepest
+        const r = el.getBoundingClientRect();
+        if (x < r.left || x > r.right || y < r.top || y > r.bottom || !r.width) continue;
+        const cs = getComputedStyle(el);
+        if (cs.pointerEvents === 'none' || cs.visibility === 'hidden' || cs.display === 'none' || el.closest('.hidden')) continue;
+        found = el;
+      }
+      return found;
+    }
+
+    // ------------------------------------------------------------ replay up to T, 10 ms at a time
+    const cursor = document.createElement('div'); cursor.id = 'fakeCursor'; document.body.appendChild(cursor);
+    let hovered = [], pressed = null, value = +slider.value, tweenFrom = null;
+    const press = el => { pressed = el; el && el.classList.add('act'); };
+    const release = () => { pressed && pressed.classList.remove('act'); pressed = null; };
+    function setOdds(i, at) {                                  // as the app does: the readout counts there
+      if (i === value) return;
+      tweenFrom = [ODDS[value], ODDS[i], at]; value = i;
+      slider.value = i; showOdds(false);
+      $('readout').classList.add('pop');
+    }
+    window.tween = () => {};                                  // counting is replayed below, in step with time
+    const ACTIONS = [
+      [1720, () => press(slider)], [2760, release],
+      [5300, () => press($('ticks').children[5])], [5400, () => { release(); setOdds(5, 5400); }],
+      [6950, () => press($('go'))], [7070, () => { release(); setBar('patching'); progress(0); }],
+      [7570, () => progress(1)], [8070, () => progress(2)], [8570, () => progress(3)],
+      [8820, () => { $('doneName').textContent = demoOutput(); setBar('done'); }],
+    ];
+    let next = 0, popAt = null;
+    for (let t = 0; t <= T; t += 10) {
+      while (next < ACTIONS.length && ACTIONS[next][0] <= t) ACTIONS[next++][1]();
+      const [x, y] = path(moves, t);
+      if (t >= DRAG[0] && t <= DRAG[1]) {                      // the handle follows the hand
+        const i = Math.max(0, Math.min(ODDS.length - 1, Math.round((x - sr.left - 10) / stepX)));
+        if (i !== value) { setOdds(i, t); popAt = t; }
+      }
+      if (popAt !== null && t - popAt >= 160) { $('readout').classList.remove('pop'); popAt = null; }
+      if (tweenFrom) {                                         // the readout counts along a log scale, 260 ms
+        const [from, to, at] = tweenFrom, k = Math.min(1, (t - at) / 260), e = 1 - Math.pow(1 - k, 3);
+        const v = k < 1 ? Math.round(Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * e)) : to;
+        if (v !== shown) { shown = v; $('readout').innerHTML = readoutHTML(v); }
+        if (k >= 1) tweenFrom = null;
+      }
+      const target = pressed === slider ? slider : hit(x, y);
+      const chain = []; for (let el = target; el; el = el.parentElement) chain.push(el);
+      hovered.filter(el => !chain.includes(el)).forEach(el => el.classList.remove('hov'));
+      chain.forEach(el => el.classList.add('hov')); hovered = chain;
+      if (t + 10 > T || t % 50 === 0) {
+        cursor.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        cursor.innerHTML = target && getComputedStyle(target).cursor === 'pointer' ? HAND : ARROW;
+      }
+      document.getAnimations().forEach(a => born.has(a) || born.set(a, t));
     }
     document.getAnimations().forEach(a => {
-      if (!born.has(a)) born.set(a, 0);
+      if (!born.has(a)) born.set(a, T);
       a.pause(); a.currentTime = Math.max(0, T - born.get(a));
     });
     window.setTimeout = () => 0;                               // nothing moves after this
@@ -72,6 +166,15 @@ CAPTURE_JS = r"""
 })();
 </script>
 """
+
+
+def hover_states(css: str) -> str:
+    """Copies of the page's :hover and :active rules for the .hov and .act classes the cursor sets."""
+    rules = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if ":hover" in selector or ":active" in selector:
+            rules.append(selector.strip().replace(":hover", ".hov").replace(":active", ".act") + " {" + body + "}")
+    return "<style>\n" + "\n".join(rules) + "\n</style>\n"
 
 
 def chrome() -> Path:
@@ -95,7 +198,9 @@ def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="kp_gif_"))
     try:
         shutil.copy(UI / "logo.png", work / "logo.png")
-        html = (UI / "index.html").read_text(encoding="utf-8").replace("</body>", CAPTURE_JS + "</body>")
+        html = (UI / "index.html").read_text(encoding="utf-8")
+        css = html[html.index("<style>") + 7:html.index("</style>")]
+        html = html.replace("</body>", hover_states(css) + CAPTURE_JS + "</body>")
         page = work / "index.html"
         page.write_text(html, encoding="utf-8")
         times = list(range(0, LENGTH_MS, FRAME_MS))
@@ -110,8 +215,8 @@ def main() -> None:
             out = ROOT / "assets" / f"app-{theme}.gif"
             # One shared palette, from frames across the whole clip (burst, patching, done), keeps the
             # colours steady and the file small: unchanged pixels carry over between frames.
-            burst = [k for k, t in enumerate(times) if 1800 <= t <= 3600 or t >= 7250]   # the sparkles: weighted in
-            picks = [frames[len(frames) * k // 12] for k in range(12)] + [frames[k] for k in burst[::2]]
+            burst = [k for k, t in enumerate(times) if any(a <= t <= b for a, b in SPARKLE_MS)]
+            picks = [frames[len(frames) * k // 12] for k in range(12)] + [frames[k] for k in burst[::4]]
             montage = Image.new("RGB", (OUT_SIZE[0], OUT_SIZE[1] * len(picks)))
             for k, pick in enumerate(picks):
                 montage.paste(pick, (0, OUT_SIZE[1] * k))

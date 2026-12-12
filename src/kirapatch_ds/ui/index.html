@@ -111,6 +111,8 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
 .tile .art { position: absolute; inset: 0; z-index: 0; }
 .tile .art img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
 .tile.has-art { border-radius: 10px; }
+.tile .art .ball { position: absolute; inset: 11px; display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
+.tile .art .ball svg { width: 100%; height: 100%; display: block; }
 .tile.has-art b { display: none; }
 .tile.shine .art { animation: artin .6s var(--spring) both; }
 @keyframes artin { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
@@ -597,8 +599,10 @@ function showRom(item) {
     $('factSize').textContent = item.size || '—';
     const [a, b, c] = item.colors;
     $('tile').style.background = `linear-gradient(145deg, ${a}, ${b} 55%, ${c})`;
-    $('tileLetter').textContent = item.letter;
-    $('tileArt').innerHTML = item.icon ? `<img src="${item.icon}" alt="">` : '';   // the game's own icon, read from the ROM
+    // The game's own icon, read from the ROM; without one, a known game shows its Poke Ball, others a letter.
+    const game = item.title.replace(/^Pokemon - /, ''), ball = !item.icon && game in BALLS;
+    $('tileLetter').textContent = ball ? '' : item.letter;
+    $('tileArt').innerHTML = item.icon ? `<img src="${item.icon}" alt="">` : ball ? `<i class="ball">${ballSVG(game, 'tile')}</i>` : '';
     $('tile').classList.toggle('has-art', !!item.icon);
     $('okRow').classList.toggle('hidden', !item.supported);
     $('badRow').classList.toggle('hidden', item.supported);
@@ -706,9 +710,9 @@ const BALLS = {
   HeartGold:  ['#f8d873', '#c68b12', '#fff1bd', '#f4f4f6'],
   SoulSilver: ['#eef1f6', '#a3adbe', '#ffffff', '#cfd8e6'],    // bright silver
 };
-function ballSVG(game) {
+function ballSVG(game, where = 'list') {
   const [hi, lo, shine, button] = BALLS[game] || ['#f0676b', '#c9303a', '#ffb3b5', '#f4f4f6'];
-  const id = 'ball-' + game.replace(/\W/g, '');
+  const id = 'ball-' + where + '-' + game.replace(/\W/g, '');
   return `<svg viewBox="0 0 32 32"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".4" y2="1">` +
     `<stop offset="0" stop-color="${hi}"/><stop offset="1" stop-color="${lo}"/></linearGradient></defs>` +
     '<circle cx="16" cy="16" r="12.5" fill="#f4f4f6"/>' +
