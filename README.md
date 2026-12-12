@@ -7,12 +7,17 @@
 
 Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that match what the game itself can produce. The Gen 4 follow-up to KiraPatch.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/app-dark.gif">
+  <img alt="The KiraPatch DS app: choosing odds down to Always, then creating a patched ROM" src="assets/app-light.gif">
+</picture>
+
 > [!NOTE]
-> **0.13.0** is the current version: a preview. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be made shiny the KiraPatch way. 1.0 follows after a full legality check, so for now treat it as a preview. See [What's New](#whats-new).
+> **1.0.0** is out. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be shiny the KiraPatch way. Get `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and see the [user guide](docs/GUIDE.md). [What's New](#whats-new).
 
 ## What's New
 
-**0.13.0:** the US versions of all five games work too, with the same coverage as the European ones. Their code is identical to the European releases', so each uses its European twin's profile under its own checksum. [Notes](docs/RELEASE_NOTES_0.13.0.md)
+**1.0.0:** the first full release. A standalone Windows app, a user guide, faster shiny searches, a bug report button, and a polished look. Tested on the bench across all five games and in a playthrough. [Notes](docs/RELEASE_NOTES_1.0.0.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -26,22 +31,22 @@ So the patch never changes the game's shiny check and never adds random rolls in
 
 | Game | Dumps I have | Patch |
 |---|---|---|
-| Pokemon - Diamond (EU, US) Rev 5 | yes | every Pokemon (wild, legendaries, starters, gifts, eggs): preview, shinies legal in PKHeX |
-| Pokemon - Pearl (EU, US) Rev 5 | yes | same as Diamond: preview, checked on the bench and in melonDS |
-| Pokemon - Platinum (EU, US) | yes | same as Diamond: preview, checked on the bench and in melonDS |
-| Pokemon - HeartGold (EU, US) | yes | every Pokemon, roamers, Safari Zone and Bug-Catching Contest included: preview, shinies legal in PKHeX |
-| Pokemon - SoulSilver (EU, US) | yes | same as HeartGold: preview, checked on the bench |
+| Pokemon - Diamond (EU, US) Rev 5 | yes | every Pokemon (wild, Poke Radar, honey trees, legendaries, starters, gifts, eggs) |
+| Pokemon - Pearl (EU, US) Rev 5 | yes | same as Diamond |
+| Pokemon - Platinum (EU, US) | yes | same as Diamond |
+| Pokemon - HeartGold (EU, US) | yes | every Pokemon, roamers, Safari Zone and Bug-Catching Contest included |
+| Pokemon - SoulSilver (EU, US) | yes | same as HeartGold |
 
-The US and English European dumps run identical code; the US ones are checked on the bench and boot in melonDS.
+Every game is checked on a test bench that runs its own code: each Pokemon the patch makes is byte for byte what the unpatched game makes from the chosen point. Shinies from wild encounters, the Safari Zone, starters and daycare eggs were caught in melonDS and are legal in PKHeX, and KiraPatch DS 1.0 was tested in a playthrough.
+
+The US and English European dumps run identical code, so each US dump uses its European twin's profile under its own checksum.
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
-The `patch` command of the command-line tool still builds the experimental patch from 0.2.0. That patch rerolls the game's creation code, the flaw the rebuild removes, so its Pokemon shouldn't be treated as legal. Use the patcher app instead; the command will switch to the new hook at 1.0.
-
 **Coming next:**
 
-- 1.0: a full legality pass (many shinies, every kind of encounter, all five games, checked in PKHeX), then a standalone .exe
-- later: the French, German, Italian and Spanish releases, each checked against its own code
+- more revisions of the supported games, each checked against its own code
+- the French, German, Italian and Spanish releases, when there are dumps to check them against
 
 ## Usage
 
@@ -49,12 +54,14 @@ The `patch` command of the command-line tool still builds the experimental patch
 
 New here? The [user guide](docs/GUIDE.md) walks through everything: getting the app, checking your game, choosing odds, and keeping your save.
 
+On Windows, download `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and double-click it. To run it from source instead:
+
 ```powershell
 pip install -r requirements-gui.txt
 python kirapatch_ds_gui.py
 ```
 
-To build the standalone `dist\KiraPatch DS.exe` (needs PyInstaller and Pillow): run `build_standalone.bat`.
+To build the standalone `dist\KiraPatch DS.exe` yourself (needs PyInstaller and Pillow): run `build_standalone.bat`.
 
 Drop a ROM on the window (or click to choose one), pick the odds and what they apply to, then press **Create patched ROM**. The patched copy is saved next to your ROM, for example `Pokemon - Diamond Version (Europe) (Rev 5) [1 in 64].nds`; your original is never changed. It uses the Edge WebView2 runtime that comes with Windows 10 and 11.
 
@@ -68,7 +75,7 @@ python kirapatch_ds.py catalog                   # write manifests/rom_catalog.j
 python kirapatch_ds.py inspect "<rom>" [--json]  # header, checksums, overlays
 python kirapatch_ds.py extract "<rom>"           # ARM9, ARM7 and overlays into .work/
 python kirapatch_ds.py analyze "<rom>"           # code analysis (Diamond is the current target)
-python kirapatch_ds.py patch "<rom>" --odds 64   # experimental Diamond test ROM (research only)
+python kirapatch_ds.py patch "<rom>" --odds 64   # the same patch as the app (--only wild --only eggs ...)
 ```
 
 To build a test ROM with the hook (Diamond by default, found in `.nds/` by checksum; `--rom` for Pearl or Platinum) into `.work/diamond_test.nds`:
@@ -85,7 +92,9 @@ python tools/build_wild_test.py --odds 64
 - `tools/build_wild_test.py`: Diamond test ROM with the wild shiny hook (`--odds N`)
 - `tools/check_wild_hook.py`: checks the wild hook against the unpatched game on the CPU harness
 - `tools/check_wild_entries.py`: the same for the Poke Radar, honey trees, scripted battles and gifts
-- `tools/check_eggs.py`: the same for daycare and gift eggs (all checks take `--game diamond|pearl|platinum`)
+- `tools/check_eggs.py`: the same for daycare and gift eggs (all checks take `--game`)
+- `tools/check_hgss.py`: the same for HeartGold and SoulSilver: wild, Safari Zone, Bug-Catching Contest, roamers, gifts, starters
+- `tools/brand/capture_gif.py`: records the README GIFs from the app's own page
 - `tools/map_game.py`: derives another game's addresses from Diamond's, refusing gaps and contradictions
 - `tools/pkhex_check_save.py`: checks every Pokemon in a save with PKHeX.Core, headless and read-only
 - `notes/diamond_eu_rev5.md`: reverse-engineering notes for Diamond

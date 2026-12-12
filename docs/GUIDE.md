@@ -73,3 +73,5 @@ Press **Create patched ROM**. The copy is saved next to your file, for example `
 **Does it work on a real DS?** It's been tested in the melonDS emulator. A real console or flashcart hasn't been tested yet.
 
 **It says my game isn't supported.** You may have a different revision or language. Only the exact copies listed above are patched, because each one is checked against its own code. If you have another one, open an issue with the checksum the app shows.
+
+**Something went wrong?** Press **Report a bug** at the bottom right of the app. It opens a bug report on GitHub with the app version, your game and your settings already filled in (never your file names or folders). Describe what happened and send it; saves and screenshots help a lot.

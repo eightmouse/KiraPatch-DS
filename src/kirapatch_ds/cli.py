@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from .analysis import ExactFinding, ensure_and_analyze_rom
 from .catalog import build_catalog_entries, scan_folder, write_catalog
 from .extract import default_extract_dir, extract_rom
 from .nds import NdsRom, load_nds_rom
-from .patcher import PatchNotSupportedError, PatchRequest, default_output_path, patch_rom
+from . import diamond_wild as dw
 
 
 DEFAULT_DIAMOND_ROM = Path(".nds/Pokemon - Diamond Version (Europe) (Rev 5).nds")
@@ -80,33 +81,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_parser.add_argument("--json", action="store_true", dest="json_output", help="Print JSON summary.")
 
-    patch_parser = subparsers.add_parser("patch", help="Attempt to patch a supported ROM.")
+    patch_parser = subparsers.add_parser(
+        "patch", help="Make a patched copy of a supported ROM (the same patch as the app).")
     patch_parser.add_argument("rom", type=Path, help="Input ROM path.")
-    patch_parser.add_argument("--odds", type=int, required=True, help="Desired shiny odds as 1 in N.")
-    patch_parser.add_argument("--output", type=Path, help="Output ROM path.")
+    patch_parser.add_argument("--odds", type=int, required=True, help=f"Shiny odds as 1 in N, one of {ODDS}.")
+    patch_parser.add_argument("--output", type=Path, help="Output ROM path (default: next to the ROM).")
     patch_parser.add_argument(
-        "--overwrite-output",
-        action="store_true",
-        help="Allow overwriting an existing output ROM.",
-    )
-    patch_parser.add_argument(
-        "--caller-return-allow",
-        dest="caller_return_allowlist",
-        action="append",
-        type=lambda value: int(value, 0),
-        help=(
-            "Experimental: only apply rerolls when the CreateMon wrapper returns to this THUMB "
-            "caller LR value. Repeatable for targeted diagnostics."
-        ),
-    )
-    patch_parser.add_argument(
-        "--level-override",
-        type=int,
-        help=(
-            "Experimental diagnostic: override the CreateMon level with this value instead of rerolling. "
-            "Use with --caller-return-allow to mark a specific caller path."
-        ),
-    )
+        "--only", action="append", choices=sorted(dw.CATEGORIES), metavar="KIND",
+        help=f"Only these kinds of Pokemon (repeatable): {', '.join(sorted(dw.CATEGORIES))}. Default: all.")
+    patch_parser.add_argument("--overwrite-output", action="store_true", help="Allow overwriting an existing output ROM.")
 
     return parser
 
@@ -278,32 +261,33 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         )
     return 0
 
+ODDS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
+
+
 def _handle_patch(args: argparse.Namespace) -> int:
-    output = args.output or default_output_path(args.rom, args.odds)
-    request = PatchRequest(
-        input_rom=args.rom,
-        output_rom=output,
-        odds=args.odds,
-        overwrite_output=args.overwrite_output,
-        caller_return_allowlist=tuple(args.caller_return_allowlist or ()),
-        level_override=args.level_override,
-    )
-    try:
-        result = patch_rom(request)
-    except PatchNotSupportedError as exc:
-        print(f"Patch refused: {exc}")
+    if args.odds not in ODDS:
+        print(f"Patch refused: choose odds from {ODDS}.")
         return 2
-    except NotImplementedError as exc:
-        print(f"Patch pipeline pending: {exc}")
-        return 3
-    print(f"Patched ROM:   {result.output_rom}")
-    print(f"Roll budget:   {result.plan.reroll_attempts} total roll(s)")
-    print(f"Effective:     ~1/{result.plan.effective_one_in:.3f}")
-    if result.plan.reroll_capped:
-        print("Warning:       reroll attempts were capped for stability.")
-    print(f"Modified:      {'yes' if result.modified else 'no'}")
-    for change in result.changes:
-        print(f"  - {change}")
+    tag = "always shiny" if args.odds == 1 else f"1 in {args.odds}"
+    output = args.output or args.rom.with_name(f"{args.rom.stem} [{tag}]{args.rom.suffix or '.nds'}")
+    if output.resolve() == args.rom.resolve():
+        print("Patch refused: the original ROM is never overwritten; choose another output.")
+        return 2
+    if output.exists() and not args.overwrite_output:
+        print(f"Patch refused: {output} exists (use --overwrite-output).")
+        return 2
+    clean = args.rom.read_bytes()
+    game = dw.GAMES.get(hashlib.sha1(clean).hexdigest())
+    if game is None:
+        print("Patch refused: this dump isn't one KiraPatch DS has been checked against "
+              "(see docs/ROM_REVISIONS.md).")
+        return 2
+    patched, _ = dw.patch_wild(clean, args.odds, set(args.only or dw.CATEGORIES))
+    output.write_bytes(patched)
+    print(f"Game:     {game.name}")
+    print(f"Odds:     {tag}")
+    print(f"Applies:  {', '.join(sorted(args.only or dw.CATEGORIES))}")
+    print(f"Patched:  {output}")
     return 0
 
 
