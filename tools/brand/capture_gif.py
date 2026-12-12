@@ -27,11 +27,11 @@ from kirapatch_ds import __version__  # noqa: E402
 UI = ROOT / "src" / "kirapatch_ds" / "ui"
 CHROME = [Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
           Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")]
-FRAME_MS = 50                     # 20 frames a second
-LENGTH_MS = 11200
+FRAME_MS = 40                     # 25 frames a second
+LENGTH_MS = 12400
 SIZE = (1280, 720)
 OUT_SIZE = SIZE                   # full size: smaller frames blur the sparkles into blocks
-SPARKLE_MS = [(2300, 4300), (8600, 9800)]   # the shiny burst and the done sparkles: weighted in the palette
+SPARKLE_MS = [(2800, 4900), (9800, 11000)]   # the shiny burst and the done sparkles: weighted in the palette
 
 # A person at the mouse: where the cursor goes and what it does. The page replays this up to #t=<ms>
 # in small steps (hover and press states follow the cursor), then pins every animation to that moment.
@@ -84,19 +84,19 @@ html, body { width: 1280px !important; height: 720px !important; overflow: hidde
     const go = box($('go')), goAt = [go.left + go.width * .42, go.top + go.height * .55];
     const [t64x, t64y] = thumb(6), [t1x] = thumb(0), [k32x, k32y] = tick(5);
     const moves = [
-      [0, 650, 900, 250, 900, 250, 0],
-      [650, 1450, 900, 250, t64x + 3, t64y + 2, -26],                  // to the slider handle
-      [1450, 1650, t64x + 3, t64y + 2, t64x + 1, t64y + 1, 0],         // settles on it
-      [1800, 2700, t64x + 1, t64y + 1, t1x - 16, t64y + 4, 6],         // drags to Always, a little past the end
-      [2700, 2800, t1x - 16, t64y + 4, t1x - 12, t64y + 3, 0],
-      [3000, 3900, t1x - 12, t64y + 3, 640, 150, -30],                 // drifts away to watch
-      [4500, 5250, 640, 150, k32x + 2, k32y + 1, 22],                  // to "32" under the slider
-      [5550, 6500, k32x + 2, k32y + 1, goAt[0], goAt[1], -40],         // across the switches to Create
-      [6500, 6700, goAt[0], goAt[1], goAt[0] + 3, goAt[1] - 1, 0],
-      [7250, 8400, goAt[0] + 3, goAt[1] - 1, goAt[0] - 160, goAt[1] + 6, 12],
-      [9300, 10200, goAt[0] - 160, goAt[1] + 6, goAt[0] - 60, goAt[1] - 2, -8],
+      [0, 700, 900, 250, 900, 250, 0],
+      [700, 1650, 900, 250, t64x + 3, t64y + 2, -26],                  // to the slider handle
+      [1650, 1850, t64x + 3, t64y + 2, t64x + 1, t64y + 1, 0],         // settles on it
+      [2000, 3100, t64x + 1, t64y + 1, t1x - 14, t64y + 4, 5],         // drags to Always, a little past the end
+      [3100, 3250, t1x - 14, t64y + 4, t1x - 11, t64y + 3, 0],
+      [3500, 4500, t1x - 11, t64y + 3, 640, 150, -30],                 // drifts away to watch
+      [5100, 5950, 640, 150, k32x + 2, k32y + 1, 22],                  // to "32" under the slider
+      [6550, 7500, k32x + 2, k32y + 1, goAt[0], goAt[1], -40],         // across the switches to Create
+      [7500, 7700, goAt[0], goAt[1], goAt[0] + 3, goAt[1] - 1, 0],
+      [8350, 9450, goAt[0] + 3, goAt[1] - 1, goAt[0] - 160, goAt[1] + 6, 12],
+      [10300, 11200, goAt[0] - 160, goAt[1] + 6, goAt[0] - 60, goAt[1] - 2, -8],
     ];
-    const DRAG = [1800, 2750];
+    const DRAG = [1950, 3150];
 
     // What's under the cursor, on the 1280x720 page (elementFromPoint stops at the headless window's edge).
     function hit(x, y) {
@@ -112,54 +112,61 @@ html, body { width: 1280px !important; height: 720px !important; overflow: hidde
     }
 
     // ------------------------------------------------------------ replay up to T, 10 ms at a time
+    // The page's own timers, the readout's counting and the handle's glide all run on this clock.
+    let now = 0;
+    const timers = [];
+    window.setTimeout = (fn, ms = 0) => { timers.push([now + ms, fn]); return timers.length; };
+    let displayed = shown, counting = null, gliding = null;
+    window.tween = to => { counting = [displayed, to, now]; shown = to; };
+    const glideTo = to => { gliding = [now, +slider.value, to, glideTime(+slider.value, to)]; };
+
     const cursor = document.createElement('div'); cursor.id = 'fakeCursor'; document.body.appendChild(cursor);
-    let hovered = [], pressed = null, value = +slider.value, tweenFrom = null;
+    let hovered = [], pressed = null, grab = null;
     const press = el => { pressed = el; el && el.classList.add('act'); };
     const release = () => { pressed && pressed.classList.remove('act'); pressed = null; };
-    function setOdds(i, at) {                                  // as the app does: the readout counts there
-      if (i === value) return;
-      tweenFrom = [ODDS[value], ODDS[i], at]; value = i;
-      slider.value = i; showOdds(false);
-      $('readout').classList.add('pop');
-    }
-    window.tween = () => {};                                  // counting is replayed below, in step with time
     const ACTIONS = [
-      [1720, () => press(slider)], [2760, release],
-      [5300, () => press($('ticks').children[5])], [5400, () => { release(); setOdds(5, 5400); }],
-      [6950, () => press($('go'))], [7070, () => { release(); setBar('patching'); progress(0); }],
-      [7570, () => progress(1)], [8070, () => progress(2)], [8570, () => progress(3)],
-      [8820, () => { $('doneName').textContent = demoOutput(); setBar('done'); }],
+      [DRAG[0], () => { press(slider); grab = [path(moves, now)[0], +slider.value]; }],
+      [DRAG[1], () => { release(); grab = null; glideTo(stop()); }],
+      [6150, () => press($('ticks').children[5])], [6250, () => { release(); glideTo(5); }],
+      [7950, () => press($('go'))], [8070, () => { release(); setBar('patching'); progress(0); }],
+      [8570, () => progress(1)], [9070, () => progress(2)], [9570, () => progress(3)],
+      [9820, () => { $('doneName').textContent = demoOutput(); setBar('done'); }],
     ];
-    let next = 0, popAt = null;
-    for (let t = 0; t <= T; t += 10) {
+    let next = 0;
+    for (now = 0; now <= T; now += 10) {
+      const t = now;
       while (next < ACTIONS.length && ACTIONS[next][0] <= t) ACTIONS[next++][1]();
+      timers.filter(x => x[0] <= t).forEach(x => { timers.splice(timers.indexOf(x), 1); x[1](); });
       const [x, y] = path(moves, t);
-      if (t >= DRAG[0] && t <= DRAG[1]) {                      // the handle follows the hand
-        const i = Math.max(0, Math.min(ODDS.length - 1, Math.round((x - sr.left - 10) / stepX)));
-        if (i !== value) { setOdds(i, t); popAt = t; }
+      if (grab) {                                              // the handle follows the hand
+        slider.value = Math.max(0, Math.min(ODDS.length - 1, grab[1] + (x - grab[0]) / stepX));
+        slider.dispatchEvent(new Event('input'));
       }
-      if (popAt !== null && t - popAt >= 160) { $('readout').classList.remove('pop'); popAt = null; }
-      if (tweenFrom) {                                         // the readout counts along a log scale, 260 ms
-        const [from, to, at] = tweenFrom, k = Math.min(1, (t - at) / 260), e = 1 - Math.pow(1 - k, 3);
+      if (gliding) {                                           // the app's glide onto a stop
+        const [t0, from, to, dur] = gliding, k = Math.min(1, (t - t0) / dur);
+        slider.value = from + (to - from) * glideEase(k);
+        showOdds(false);
+        if (k >= 1) gliding = null;
+      }
+      if (counting) {                                          // the readout counts along a log scale, 260 ms
+        const [from, to, at] = counting, k = Math.min(1, (t - at) / 260), e = 1 - Math.pow(1 - k, 3);
         const v = k < 1 ? Math.round(Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * e)) : to;
-        if (v !== shown) { shown = v; $('readout').innerHTML = readoutHTML(v); }
-        if (k >= 1) tweenFrom = null;
+        if (v !== displayed) { displayed = v; $('readout').innerHTML = readoutHTML(v); }
+        if (k >= 1) counting = null;
       }
       const target = pressed === slider ? slider : hit(x, y);
       const chain = []; for (let el = target; el; el = el.parentElement) chain.push(el);
       hovered.filter(el => !chain.includes(el)).forEach(el => el.classList.remove('hov'));
       chain.forEach(el => el.classList.add('hov')); hovered = chain;
-      if (t + 10 > T || t % 50 === 0) {
-        cursor.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-        cursor.innerHTML = target && getComputedStyle(target).cursor === 'pointer' ? HAND : ARROW;
-      }
+      cursor.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
+      const icon = target && getComputedStyle(target).cursor === 'pointer' ? HAND : ARROW;
+      if (cursor.innerHTML !== icon) cursor.innerHTML = icon;
       document.getAnimations().forEach(a => born.has(a) || born.set(a, t));
     }
     document.getAnimations().forEach(a => {
       if (!born.has(a)) born.set(a, T);
       a.pause(); a.currentTime = Math.max(0, T - born.get(a));
     });
-    window.setTimeout = () => 0;                               // nothing moves after this
     document.title = 'ready';
   }
   addEventListener('load', () => setTimeout(run, 450));

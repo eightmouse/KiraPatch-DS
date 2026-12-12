@@ -173,12 +173,6 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
   background: radial-gradient(closest-side, color-mix(in srgb, #f2c94c 38%, transparent), color-mix(in srgb, var(--accent) 18%, transparent) 55%, transparent);
   opacity: 0; animation: glow 1.6s .1s ease-out both; }
 @keyframes glow { 0% { opacity: 0; transform: scale(.6); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
-/* A light streak through the word as the sheen passes. */
-.readout .always::after { content: ""; position: absolute; left: -18%; right: -18%; top: 52%; height: 2px; margin-top: -1px; pointer-events: none;
-  border-radius: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, #f2c94c 80%, transparent) 35%, #fff 50%,
-  color-mix(in srgb, var(--accent) 80%, transparent) 65%, transparent); filter: blur(.4px); opacity: 0;
-  animation: flare 1s .32s var(--ease) both; }
-@keyframes flare { 0% { opacity: 0; transform: scaleX(.1); } 30% { opacity: .9; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1.15); } }
 /* The shiny burst, as when a shiny Pokemon appears: a ring of stars spirals out of the word while each
    one twinkles, then a smaller ring spins out the other way. Each star sits at the word's centre;
    rotate(a) translateX(r) carries it along the spiral. */
@@ -207,7 +201,7 @@ main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 8px 
 .slider-row { display: flex; align-items: center; gap: 10px; margin: 20px 0 4px; }
 .track-wrap { flex: 1; position: relative; }
 input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 999px; outline: none; cursor: pointer; margin: 0; display: block;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--track) var(--fill)); transition: --fill .3s var(--ease); }
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--track) var(--fill)); }   /* the fill follows the handle exactly */
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
   background: var(--surface-2); border: 2px solid var(--accent); box-shadow: 0 2px 8px rgba(0,0,0,.2); transition: transform .2s var(--spring), box-shadow .2s; }
 input[type=range]:hover::-webkit-slider-thumb { box-shadow: 0 0 0 6px var(--accent-soft), 0 2px 8px rgba(0,0,0,.2); }
@@ -413,7 +407,7 @@ body.browser .mock { display: flex; }
           <div class="explain" id="explain"></div>
         </div>
         <div class="slider-row">
-          <div class="track-wrap"><input type="range" id="odds" min="0" max="12" step="1" value="6"></div>
+          <div class="track-wrap"><input type="range" id="odds" min="0" max="12" step="any" value="6"></div>
           <div class="original" title="The game's own odds"><i></i><b></b></div>
         </div>
         <div class="ticks-row">
@@ -496,7 +490,7 @@ const MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>';
 let api = null;                 // the app's API, or null in a browser
 let rom = null;                 // the inspected ROM (see app.inspect_rom)
 let output = '', customOutput = false, lastPath = '';
-let shown = ODDS[+slider.value];
+let shown = ODDS[Math.round(+slider.value)];
 let ready = false;
 
 // ---------------------------------------------------------------- odds
@@ -504,7 +498,7 @@ ODDS.forEach((n, i) => {           // labels sit exactly under the thumb's stops
   const t = document.createElement('span');
   t.textContent = n;
   t.style.left = `calc(10px + (100% - 20px) * ${i / (ODDS.length - 1)})`;
-  t.onclick = () => { slider.value = i; showOdds(); };
+  t.onclick = () => glide(i);
   $('ticks').appendChild(t);
 });
 // The shiny burst around "Always": two rings of stars spiralling out of the word, the second smaller,
@@ -534,21 +528,47 @@ function tween(to) {  // count along a log scale, so 64 -> 512 feels as quick as
   };
   requestAnimationFrame(step);
 }
-function odds() { return ODDS[+slider.value]; }
+// The handle moves freely (it follows the mouse while dragging) and the odds are its nearest stop;
+// let go, click a number or press an arrow key and it glides onto a stop.
+function stop() { return Math.max(0, Math.min(ODDS.length - 1, Math.round(+slider.value))); }
+function odds() { return ODDS[stop()]; }
 function showOdds(save = true) {
-  const v = +slider.value, n = ODDS[v];
-  slider.style.setProperty('--fill', (v / (ODDS.length - 1) * 100) + '%');
+  const v = stop(), n = ODDS[v];
+  slider.style.setProperty('--fill', (+slider.value / (ODDS.length - 1) * 100) + '%');
   if (n !== shown) {
     tween(n);
     const r = $('readout'); r.classList.add('pop'); setTimeout(() => r.classList.remove('pop'), 160);
+    if (!customOutput) updateOutput();
   }
   $('explain').innerHTML = n === 1 ? 'practically <b>every</b> Pokemon<br>is shiny'
     : 'about <b>' + (8192 / n) + '×</b> the original<br>1 in 8192';
   document.querySelectorAll('#ticks span').forEach((t, i) => t.classList.toggle('on', i === v));
-  if (!customOutput) updateOutput();
   if (save && ready) savePrefs();
 }
-slider.addEventListener('input', () => showOdds());
+const glideTime = (from, to) => Math.min(420, 180 + 45 * Math.abs(to - from));
+const glideEase = k => 1 - Math.pow(1 - k, 3);
+let gliding = 0;
+function glide(to) {
+  to = Math.max(0, Math.min(ODDS.length - 1, to));
+  const from = +slider.value, dur = glideTime(from, to), t0 = performance.now(), id = ++gliding;
+  if (reduced || from === to) { slider.value = to; return showOdds(); }
+  const step = now => {
+    if (id !== gliding) return;
+    const k = Math.min(1, (now - t0) / dur);
+    slider.value = from + (to - from) * glideEase(k);
+    showOdds(k >= 1);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+slider.addEventListener('input', () => { gliding++; showOdds(false); });
+slider.addEventListener('change', () => glide(stop()));
+slider.addEventListener('keydown', e => {
+  const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+  const to = by ? stop() + by : e.key === 'Home' ? 0 : e.key === 'End' ? ODDS.length - 1 : null;
+  if (to === null) return;
+  e.preventDefault(); glide(to);
+});
 
 // ---------------------------------------------------------------- categories
 // Saved preferences keep every switch, even one the loaded game doesn't have; the patch uses the rest.
@@ -742,7 +762,7 @@ function applySettings(info) {
   renderSupported(info.supported);
   if (info.logo) $('logo').src = info.logo;
   if (info.version) $('version').textContent = 'v' + info.version;
-  $('readout').innerHTML = readoutHTML(shown = ODDS[+slider.value]);
+  $('readout').innerHTML = readoutHTML(shown = ODDS[stop()]);
   showOdds(false);
   showRom(info.startup || null);
   ready = true;
