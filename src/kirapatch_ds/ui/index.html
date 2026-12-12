@@ -390,8 +390,8 @@ body.browser .mock { display: flex; }
             <button class="link" onclick="KP.pick()">Change</button>
           </div>
           <div class="row-between hidden" id="badRow">
-            <span class="badge bad"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3.5h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" stroke-linecap="round"/></svg>Not supported</span>
-            <span class="bad-actions"><button class="secondary small hidden" id="askSupport" onclick="KP.askSupport()" title="Opens a pre-filled request on GitHub with this dump's checksums">Ask for support</button>
+            <span class="badge bad"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3.5h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" stroke-linecap="round"/></svg><span id="badLabel">Not supported</span></span>
+            <span class="bad-actions"><button class="secondary small hidden" id="howToAdd" onclick="KP.howToAdd()" title="Opens CONTRIBUTING.md on GitHub: how a dump gets added">How to add it</button>
               <button class="link" onclick="KP.pick()">Change</button></span>
           </div>
         </div>
@@ -632,7 +632,8 @@ function showRom(item) {
     $('tile').classList.toggle('has-art', !!item.icon);
     $('okRow').classList.toggle('hidden', !item.supported);
     $('badRow').classList.toggle('hidden', item.supported);
-    $('askSupport').classList.toggle('hidden', !item.support);
+    $('howToAdd').classList.toggle('hidden', !item.addable);
+    $('badLabel').textContent = item.patched ? 'Already patched' : 'Not supported';
     restart($('romLoaded'), 'stagger');
     if (item.supported) restart($('tile'), 'shine');
   } else {
@@ -642,7 +643,7 @@ function showRom(item) {
   markLoaded(); updateOutput(); updateGo();
 }
 async function updateOutput() {
-  $('outLabel').textContent = rom && !rom.supported ? 'About this dump' : 'Save as';
+  $('outLabel').textContent = rom && !rom.supported ? (rom.patched ? 'About this ROM' : 'About this dump') : 'Save as';
   if (!rom || !rom.supported) {                 // an unsupported dump: why, in the bar's full width
     output = ''; $('outName').textContent = rom ? rom.message : 'Choose a supported ROM first'; $('outName').title = ''; return;
   }
@@ -714,7 +715,7 @@ window.KP = {
     if (chosen) { output = chosen; customOutput = true; updateOutput(); }
   },
   help() { if (api) api.open_help(); },
-  askSupport() { if (api && rom && rom.support) api.request_support(rom.support); },
+  howToAdd() { if (api) api.open_contributing(); },
   report() {      // only what helps fix it: the game, odds, switches and the last message. No file paths.
     if (!api) return;
     const game = rom ? [rom.title, rom.detail].filter(Boolean).join(' · ') + (rom.supported ? '' : ' (not supported)') : '';
@@ -825,8 +826,8 @@ const DEMO = {
   unchecked: { path: 'Pokemon - Diamond Version (France).nds', file: 'Pokemon - Diamond Version (France).nds',
                supported: false, title: 'Pokemon - Diamond', detail: 'French · version 0 · ADAF', letter: 'D',
                colors: ['#6f8fe8', '#3b5bc4', '#233a8f'], sha1: '0123456789ab…cdef0123', size: '64 MB',
-               message: "This Diamond dump hasn't been checked against its own code yet, so it won't be patched. Ask for support to get it checked and added.",
-               support: { game: 'Diamond', code: 'ADAF', version: 0, sha1: '0123456789abcdef', program: 'fedcba9876543210' } },
+               message: "This Diamond dump hasn't been checked against its own code yet, so it won't be patched. Whoever has it can add it: see How to add it.",
+               addable: true },
 };
 function demoOutput() {
   const n = odds(), tag = n === 1 ? 'always shiny' : '1 in ' + n;

@@ -18,7 +18,8 @@ Drag your `.nds` file onto the window, or click the Game card to choose it. The 
 
 - **Verified dump:** an exact copy KiraPatch DS has been checked against. You're ready.
 - **Same program as a checked dump:** a different copy (another revision or language) whose program is byte for byte one of the checked copies'; only data such as text or maps differs. It's patched the same way.
-- **Not supported:** either a game KiraPatch DS doesn't know, or a copy of a known game with different code. It won't patch those, because every supported copy is checked against its own code first. Press **Ask for support** to request it (see the questions below).
+- **Already patched:** a ROM KiraPatch DS made. The app shows its odds and switches and won't patch it again: to change them, load your original dump.
+- **Not supported:** either a game KiraPatch DS doesn't know, or a copy of a known game with different code. It won't patch those, because every supported copy is checked against its own code first. **How to add it** explains how a copy gets added (see the questions below).
 
 Supported copies:
 
@@ -71,9 +72,9 @@ Press **Create patched ROM**. The copy is saved next to your file, for example `
 
 **Why are shinies rarer with a Repel on?** The patch only counts tries that would really start a battle. When a Repel blocks most Pokemon, it runs out of tries sooner, to avoid pausing the game.
 
-**Does it work on a real DS?** It's been tested in the melonDS emulator. A real console or flashcart hasn't been tested yet.
+**Does it work on a real DS?** It's been tested in the melonDS and DeSmuME emulators. A real console or flashcart hasn't been tested yet.
 
-**It says my game isn't supported.** You may have a different revision or language with different code. Press **Ask for support**: it opens a request on GitHub with the game code, version and checksums the app read (never your file names), so someone with that copy can check it and add it. If you'd like to add it yourself, [CONTRIBUTING.md](../CONTRIBUTING.md) walks through it.
+**It says my game isn't supported.** You may have a different revision or language with different code. Each copy has to be checked against its own code before it's patched, and that's done by whoever has the copy: press **How to add it** for the steps ([CONTRIBUTING.md](../CONTRIBUTING.md)). Please don't send or post game files anywhere.
 
 **How do I know about new versions?** When the app starts, it asks GitHub for the latest release. If there's a newer one, the version label in the top left says so; click it to open the release page. The check sends nothing about you or your games. To turn it off, add `"check_updates": false` to `%APPDATA%\KiraPatch DS\settings.json`.
 

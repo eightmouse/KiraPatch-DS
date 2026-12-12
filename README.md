@@ -2,6 +2,7 @@
 ![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
 ![Target](https://img.shields.io/badge/Target-NDS-orange)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20Me-Ko--fi-F16061?logo=ko-fi&logoColor=white)](https://ko-fi.com/eightmouse)
 
 # KiraPatch DS
 
@@ -13,11 +14,11 @@ Higher shiny odds for Gen 4 Pokemon games, the KiraPatch way: real shinies that 
 </picture>
 
 > [!NOTE]
-> **1.1.0** is the current version. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be shiny the KiraPatch way. Get `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and see the [user guide](docs/GUIDE.md). [What's New](#whats-new).
+> **1.1.1** is the current version. In Diamond, Pearl, Platinum, HeartGold and SoulSilver (EU and US), every Pokemon the game makes for you (wild, legendary, starters, gifts and eggs) can be shiny the KiraPatch way. Get `KiraPatch DS.exe` from [Releases](https://github.com/eightmouse/KiraPatch-DS/releases) and see the [user guide](docs/GUIDE.md). [What's New](#whats-new).
 
 ## What's New
 
-**1.1.0:** shorter pauses in the Safari Zone and the Bug-Catching Contest, and faster wild searches in HeartGold and SoulSilver. Dumps with the same program as a checked one now work on their own, and unsupported dumps get an **Ask for support** button. Plus a smooth odds slider, an update notice, and a contributor tool for adding dumps. [Notes](docs/RELEASE_NOTES_1.1.0.md)
+**1.1.1:** the app recognises a ROM it already patched (with its odds and switches) and won't patch it twice. Unsupported dumps now point to how to add them, and the README's GIF no longer flickers. Checked in a second emulator, DeSmuME. [Notes](docs/RELEASE_NOTES_1.1.1.md)
 
 Earlier releases: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
@@ -43,7 +44,7 @@ The US and English European dumps run identical code, so each US dump uses its E
 
 The tool identifies every ROM by checksum, never by file name, and refuses to patch any revision it hasn't been checked against. A dump whose program (the ARM9 binary and every overlay) is byte for byte a checked dump's is patched the same way under its own checksum. Dumps and checksums are listed in [docs/ROM_REVISIONS.md](docs/ROM_REVISIONS.md).
 
-Have a dump that isn't supported? Press **Ask for support** in the app, or add it yourself: [CONTRIBUTING.md](CONTRIBUTING.md).
+Have a dump that isn't supported? Whoever has a dump can add it, in a fork or a pull request: [CONTRIBUTING.md](CONTRIBUTING.md) explains how (the app's **How to add it** link opens it).
 
 **Coming next:**
 
@@ -64,6 +65,8 @@ python kirapatch_ds_gui.py
 ```
 
 To build the standalone `dist\KiraPatch DS.exe` yourself (needs PyInstaller and Pillow): run `build_standalone.bat`.
+
+**Linux and macOS:** there's no ready-made build, but the app runs from source the same way. pywebview needs a web view there: on Linux, GTK (`pip install pywebview[gtk]`, plus the system's WebKitGTK) or Qt (`pip install pywebview[qt]`); on macOS it uses the system's WebKit. The patch itself is plain Python and the same everywhere; the command line below works on any system. The app is only tested on Windows, so reports from other systems are welcome.
 
 Drop a ROM on the window (or click to choose one), pick the odds and what they apply to, then press **Create patched ROM**. The patched copy is saved next to your ROM, for example `Pokemon - Diamond Version (Europe) (Rev 5) [1 in 64].nds`; your original is never changed. It uses the Edge WebView2 runtime that comes with Windows 10 and 11.
 

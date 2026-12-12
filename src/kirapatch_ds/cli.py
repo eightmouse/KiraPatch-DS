@@ -277,6 +277,9 @@ def _handle_patch(args: argparse.Namespace) -> int:
         return 2
     clean = args.rom.read_bytes()
     game = dw.game_for(clean)
+    if game is None and dw.patched_info(clean) is not None:
+        print("Patch refused: this ROM was already patched by KiraPatch DS; patch the original dump instead.")
+        return 2
     if game is None:
         print("Patch refused: this dump isn't one KiraPatch DS has been checked against "
               "(see docs/ROM_REVISIONS.md).")

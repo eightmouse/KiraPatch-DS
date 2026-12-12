@@ -50,7 +50,8 @@ import struct
 from dataclasses import dataclass, field, replace
 
 from .patcher import ThumbPatchBuilder, encode_thumb_bl
-from .rom_layout import RomImage
+from . import __version__
+from .rom_layout import MAIN_RAM, RomImage, read_autoload_blocks, read_module_params
 from .thumb_reloc import relocate_thumb
 
 DIAMOND_EU_REV5_SHA1 = "66d2fbfb0dbc1f86a3d726971196989b950092bc"
@@ -1558,6 +1559,40 @@ CATEGORIES = {
 }
 
 
+# The last 32 bytes of the hook block: who made the patch and how. Copied to RAM with the hook and
+# never run; it lets the app recognise a ROM it already patched (patched_info).
+SIGNATURE = struct.Struct("<4s3BxIH2x16s")    # "KPDS", version, odds, category mask, game key
+
+
+def _signature(odds: int, categories: set[str], game: Game) -> bytes:
+    version = [int(part) for part in __version__.split(".")[:3]]
+    mask = sum(1 << i for i, name in enumerate(sorted(CATEGORIES)) if name in categories)
+    return SIGNATURE.pack(b"KPDS", *version, odds, mask, game.key.encode("ascii")[:16])
+
+
+def patched_info(rom: bytes) -> dict | None:
+    """A ROM KiraPatch DS already patched: {version, odds, categories, game}, or None for any other ROM.
+    Patches made before 1.1.1 carry no signature: then only "version" is there, as None."""
+    try:
+        arm9 = RomImage(rom).arm9_code
+        start = read_module_params(arm9).autoload_start
+        for block in read_autoload_blocks(arm9):
+            if block.destination == BLOCK_START:
+                data = arm9[start - MAIN_RAM:start - MAIN_RAM + block.size]
+                break
+            start += block.size
+        else:
+            return None
+    except (ValueError, IndexError, struct.error):
+        return None
+    if len(data) < SIGNATURE.size or data[-SIGNATURE.size:][:4] != b"KPDS":
+        return {"version": None}
+    _, major, minor, patch, odds, mask, key = SIGNATURE.unpack(data[-SIGNATURE.size:])
+    return {"version": f"{major}.{minor}.{patch}", "odds": odds,
+            "categories": [name for i, name in enumerate(sorted(CATEGORIES)) if mask >> i & 1],
+            "game": key.rstrip(b"\0").decode("ascii", "replace")}
+
+
 def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | None = None) -> tuple[bytes, WildHook]:
     """A supported dump (see GAMES) with the hook at the given odds, for the given categories (all by default)."""
     if categories is None:
@@ -1588,7 +1623,10 @@ def patch_wild(clean: bytes, odds: int, categories: set[str] | frozenset[str] | 
         if _function(arm9, frozen, e.start, e.start + len(e.prologue), game.overlays) != e.prologue:
             raise ValueError(f"{game.name} does not have the expected {e.name} entry")
     hook = build_wild_hook(arm9, frozen, odds, game)
-    rom.add_arm9_autoload(BLOCK_START, hook.payload)   # code before the autoload data keeps its place
+    payload = hook.payload + _signature(odds, {c for c in categories if c in game_categories}, game)
+    if BLOCK_START + len(payload) > BLOCK_END:
+        raise ValueError("the hook does not fit in the free block")
+    rom.add_arm9_autoload(BLOCK_START, payload)        # code before the autoload data keeps its place
     arm9_offset = rom.u32(0x20)
     for e in entries:
         if e.name not in enabled:

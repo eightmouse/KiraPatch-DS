@@ -102,14 +102,15 @@ def test_bug_report_body_has_details_and_no_paths() -> None:
     assert "- ROM: none loaded" in empty and "- Last message: -" in empty
 
 
-def test_support_request_has_the_dump_details_and_no_paths() -> None:
-    issue = app.support_request({"game": "Diamond", "code": "ADAF", "version": 0,
-                                 "sha1": "a" * 40, "program": "b" * 40})
-    assert issue["title"] == "Support: Pokemon Diamond (ADAF, version 0)"
-    assert issue["labels"] == "dump support"
-    body = issue["body"]
-    assert "- Game code: ADAF" in body and "- SHA-1: " + "a" * 40 in body and "- Program fingerprint: " + "b" * 40 in body
-    assert "\\" not in body and ".nds" not in body
+def test_unsupported_dump_of_a_known_game_points_to_how_to_add_it(tmp_path) -> None:
+    rom = bytearray(0x400)
+    rom[0x0C:0x10] = b"ADAF"
+    path = tmp_path / "french.nds"
+    path.write_bytes(bytes(rom))
+    item = app.inspect_rom(path)
+    assert not item["supported"] and item["addable"]
+    assert item["detail"] == "French · version 0 · ADAF"
+    assert "How to add it" in item["message"]
 
 
 def test_newer_release_compares_versions() -> None:

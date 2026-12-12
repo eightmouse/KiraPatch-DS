@@ -1,16 +1,17 @@
 # Contributing
 
-Thanks for helping! The most useful contribution is support for another dump: a revision, a language or a region KiraPatch DS doesn't know yet. Bug reports are just as welcome: use **Report a bug** in the app, which fills in the details.
+Thanks for helping! Bug reports are the most welcome thing of all: use **Report a bug** in the app, which fills in the details.
+
+Support for another dump (a revision, a language or a region KiraPatch DS doesn't know yet) is added by whoever has that dump, in a fork or a pull request. Other languages and revisions are only added here from time to time, so if you want yours, this page is how.
 
 ROMs and saves never go into this repository, in issues, pull requests or anywhere else. Checksums are all that's needed.
 
 ## Your dump isn't supported?
 
-Every dump is identified by its checksum, and KiraPatch DS only patches dumps whose code has been checked. There are three ways forward, from easiest:
+Every dump is identified by its checksum, and KiraPatch DS only patches dumps whose code has been checked. Two things can happen:
 
 1. **It may already work.** If your dump runs byte for byte the same program as a checked one (only text, maps or other data differ), the app accepts it on its own and shows "same program as a checked dump".
-2. **Ask for it.** When the app says your dump isn't supported, press **Ask for support**. It opens an issue with the game code, version and checksums the app read (no file names). If someone with that dump can check it, it gets added.
-3. **Add it yourself.** Fork the repository and follow the steps below.
+2. **Add it yourself.** Fork the repository and follow the steps below. The app's **How to add it** link opens this page.
 
 ## Adding a dump
 

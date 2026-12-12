@@ -102,3 +102,17 @@ def test_game_for_finds_a_twin_by_its_program(monkeypatch) -> None:
 
 def test_game_for_rejects_junk() -> None:
     assert dw.game_for(b"not a rom") is None
+
+
+def test_signature_records_odds_switches_and_game() -> None:
+    signature = dw._signature(64, {"wild", "eggs"}, dw.PLATINUM_US)
+    assert len(signature) == dw.SIGNATURE.size == 32
+    tag, major, minor, patch, odds, mask, key = dw.SIGNATURE.unpack(signature)
+    assert tag == b"KPDS" and odds == 64 and key.rstrip(b"\0") == b"platinum-us"
+    assert [name for i, name in enumerate(sorted(dw.CATEGORIES)) if mask >> i & 1] == ["eggs", "wild"]
+    assert f"{major}.{minor}.{patch}" == dw.__version__
+
+
+def test_patched_info_ignores_other_files() -> None:
+    assert dw.patched_info(b"not a rom") is None
+    assert dw.patched_info(bytes(0x4000)) is None

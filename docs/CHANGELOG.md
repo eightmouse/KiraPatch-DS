@@ -2,6 +2,7 @@
 
 One line per release; the linked notes have the details. The README only shows the latest release.
 
+- **1.1.1:** already-patched ROMs recognised (odds and switches shown, never patched twice); How to add it instead of Ask for support; GIF without flicker; boots in DeSmuME. [Notes](RELEASE_NOTES_1.1.1.md)
 - **1.1.0:** shorter Safari Zone and Bug-Catching Contest pauses, same-program dumps accepted, Ask for support, update notice, smooth slider, `tools/add_dump.py` and CONTRIBUTING.md. [Notes](RELEASE_NOTES_1.1.0.md)
 - **1.0.0:** the first full release: standalone Windows app, user guide, faster searches, Report a bug, shiny burst on "Always", themed game list; the `patch` command uses the same patch as the app. [Notes](RELEASE_NOTES_1.0.0.md)
 - **0.13.0:** the US versions of all five games; same code as the European ones, each under its own checksum. [Notes](RELEASE_NOTES_0.13.0.md)

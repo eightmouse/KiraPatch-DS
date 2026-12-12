@@ -28,6 +28,7 @@ from .banner import icon_png
 
 APP_NAME = "KiraPatch DS"
 ISSUES_URL = "https://github.com/eightmouse/KiraPatch-DS/issues/new"
+CONTRIBUTING_URL = "https://github.com/eightmouse/KiraPatch-DS/blob/main/CONTRIBUTING.md"
 LATEST_RELEASE_API = "https://api.github.com/repos/eightmouse/KiraPatch-DS/releases/latest"
 WINDOW_BG = {"light": "#FFFFFF", "dark": "#141417"}
 ODDS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)   # 8192 is the game's own
@@ -147,21 +148,36 @@ def inspect_rom(path: Path) -> dict:
         item.update(supported=True, title=f"Pokemon - {name}", letter=letter, colors=colors, game=game.key,
                     detail=" · ".join(details + [code]), coverage=cover, note=note)
         return item
+    patched = dw.patched_info(data) if series is not None else None
+    if patched is not None:                      # one of ours: never patched twice
+        name, letter, colors = series
+        item.update(title=f"Pokemon - {name}", letter=letter, colors=colors, patched=True,
+                    detail=" · ".join(filter(None, (dw.LANGUAGES.get(code[3:], ""), code))))
+        if patched["version"] is None:
+            item["message"] = ("This ROM was already patched by KiraPatch DS. "
+                               "To patch it again, with other odds or switches, load your original dump.")
+        else:
+            odds = patched["odds"]
+            what = "always shiny" if odds == 1 else f"1 in {odds}"
+            item["message"] = (f"Already patched by KiraPatch DS {patched['version']}: {what}, for "
+                               f"{', '.join(name for c, name in CATEGORY_NAMES.items() if c in patched['categories'])}. "
+                               "To patch again, load your original dump.")
+        return item
     if series is not None:
         name, letter, colors = series
         language = dw.LANGUAGES.get(code[3:], "")
         item.update(title=f"Pokemon - {name}", letter=letter, colors=colors,
                     detail=" · ".join(filter(None, (language, f"version {revision}", code))))
         item["message"] = (f"This {name} dump hasn't been checked against its own code yet, so it won't be patched. "
-                           "Ask for support to get it checked and added.")
-        try:
-            program = dw.program_fingerprint(data)
-        except (ValueError, IndexError):
-            program = "unreadable"
-        item["support"] = {"game": name, "code": code, "version": revision, "sha1": sha1, "program": program}
+                           "Whoever has it can add it: see How to add it.")
+        item["addable"] = True
     else:
         item["message"] = "This isn't one of the Pokemon DS games KiraPatch DS knows."
     return item
+
+
+CATEGORY_NAMES = {"wild": "wild Pokemon", "radar": "the Poke Radar", "honey": "honey trees",
+                  "legendaries": "legendaries", "gifts": "starters and gifts", "eggs": "eggs"}
 
 
 def bug_report_body(context: dict) -> str:
@@ -173,7 +189,7 @@ def bug_report_body(context: dict) -> str:
     categories = [str(c)[:20] for c in (context.get("categories") or [])][:10]
     details = "\n".join([
         f"- KiraPatch DS {__version__}",
-        f"- Windows {platform.release()} ({platform.version()})",
+        f"- {platform.system() or 'System'} {platform.release()} ({platform.version()})",
         "- ROM: " + (text("game") or "none loaded"),
         "- Odds: " + ("always shiny" if odds == 1 else f"1 in {odds}"),
         "- Applies to: " + (", ".join(categories) if categories else "-"),
@@ -187,27 +203,6 @@ def bug_report_body(context: dict) -> str:
         "(Saves or screenshots help a lot: drag them into this box.)\n\n"
         "---\n" + details + "\n"
     )
-
-
-def support_request(support: dict) -> dict:
-    """The issue for an unsupported dump: title, body and label."""
-    def text(key: str) -> str:
-        value = support.get(key)
-        return " ".join(str("" if value is None else value).split())[:64]
-
-    title = f"Support: Pokemon {text('game')} ({text('code')}, version {text('version')})"
-    body = (
-        "I have this dump and KiraPatch DS doesn't support it yet.\n\n"
-        f"- Game: Pokemon {text('game')}\n"
-        f"- Game code: {text('code')}\n"
-        f"- Version: {text('version')}\n"
-        f"- SHA-1: {text('sha1')}\n"
-        f"- Program fingerprint: {text('program')}\n"
-        f"- KiraPatch DS {__version__}\n\n"
-        "**Where it's from (optional):** the release (cartridge, region, language), or its No-Intro name.\n\n"
-        "(No ROMs here, please: the checksums are all that's needed. To add it yourself, see CONTRIBUTING.md.)\n"
-    )
-    return {"title": title, "body": body, "labels": "dump support"}
 
 
 def version_tuple(text: str) -> tuple[int, ...]:
@@ -348,9 +343,9 @@ class Api:
         webbrowser.open(ISSUES_URL + "?" + urlencode(
             {"title": "Bug: ", "body": bug_report_body(context), "labels": "bug"}))
 
-    def request_support(self, support: dict) -> None:
-        """Open a pre-filled 'support this dump' issue: what the app read from the dump, no file names."""
-        webbrowser.open(ISSUES_URL + "?" + urlencode(support_request(support)))
+    def open_contributing(self) -> None:
+        """How a dump gets added (CONTRIBUTING.md): by whoever has it, in a fork."""
+        webbrowser.open(CONTRIBUTING_URL)
 
     def check_update(self) -> dict | None:
         """A newer release, if there is one; set "check_updates": false in settings.json to never ask."""

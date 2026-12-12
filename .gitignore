@@ -38,3 +38,6 @@ bios7.bin
 bios9.bin
 firmware.bin
 rtc.bin
+
+# Emulators kept next to the tools (never committed)
+tools/DeSmuME/

@@ -75,7 +75,7 @@ html, body { width: 1280px !important; height: 720px !important; overflow: hidde
     applyTheme(THEME);
     $('version').textContent = 'v' + params.get('version');
     const born = new Map();
-    document.getAnimations().forEach(a => { if (a instanceof CSSTransition) born.set(a, -60000); });  // the theme switch: done
+    document.getAnimations().forEach(a => { if (a instanceof CSSTransition) { a.finish(); born.set(a, -60000); } });  // the theme switch: done
     showRom(null); showRom(DEMO.diamond);                     // the cards come in from here
     document.getAnimations().forEach(a => born.has(a) || born.set(a, 0));
 
@@ -136,8 +136,15 @@ html, body { width: 1280px !important; height: 720px !important; overflow: hidde
       [9820, () => { $('doneName').textContent = demoOutput(); setBar('done'); }],
     ];
     let next = 0;
+    // Every running animation is held at the replay's clock before each step, so a transition that
+    // starts later (a hover) starts from the value the page really has then, not a real-time one.
+    const sync = t => document.getAnimations().forEach(a => {
+      if (!born.has(a)) born.set(a, t);
+      a.pause(); a.currentTime = Math.max(0, t - born.get(a));
+    });
     for (now = 0; now <= T; now += 10) {
       const t = now;
+      sync(t);
       while (next < ACTIONS.length && ACTIONS[next][0] <= t) ACTIONS[next++][1]();
       timers.filter(x => x[0] <= t).forEach(x => { timers.splice(timers.indexOf(x), 1); x[1](); });
       const [x, y] = path(moves, t);
@@ -196,10 +203,16 @@ def chrome() -> Path:
 
 def frame(browser: Path, page: Path, theme: str, t: int, out: Path, profile: Path) -> Path:
     url = page.as_uri() + f"#t={t}&theme={theme}&version={__version__}"
-    subprocess.run([str(browser), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
-                    f"--user-data-dir={profile}", f"--window-size={SIZE[0]},{SIZE[1]}",
-                    "--force-device-scale-factor=1", "--virtual-time-budget=2500",
-                    f"--screenshot={out}", url], check=True, capture_output=True, timeout=60)
+    command = [str(browser), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
+               f"--user-data-dir={profile}", f"--window-size={SIZE[0]},{SIZE[1]}",
+               "--force-device-scale-factor=1", "--virtual-time-budget=2500", f"--screenshot={out}", url]
+    for attempt in range(2):                     # a busy machine can make the late frames slow
+        try:
+            subprocess.run(command, check=True, capture_output=True, timeout=240)
+            return out
+        except subprocess.TimeoutExpired:
+            if attempt:
+                raise
     return out
 
 
